@@ -1,0 +1,55 @@
+{
+  "name": "liquidwindows",
+  "version": "1.0.0",
+  "description": "Live desktop refraction for Electron windows on Windows 11, rendered with Direct3D 11 and DirectComposition.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "prebuilds/",
+    "src/",
+    "binding.gyp"
+  ],
+  "gypfile": false,
+  "scripts": {
+    "build": "node-gyp rebuild",
+    "example": "electron example/main.js",
+    "test": "node --test test/attach.test.js",
+    "test:windows": "electron test/windows.js"
+  },
+  "keywords": [
+    "electron",
+    "liquid-glass",
+    "liquid glass",
+    "glass",
+    "glassmorphism",
+    "refraction",
+    "windows",
+    "windows-11",
+    "acrylic",
+    "mica",
+    "vibrancy",
+    "blur",
+    "directx",
+    "d3d11",
+    "directcomposition",
+    "native-addon",
+    "napi"
+  ],
+  "author": "Anibal Deleon",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anibaldanieldeleon/LiquidWindows.git"
+  },
+  "bugs": {
+    "url": "https://github.com/anibaldanieldeleon/LiquidWindows/issues"
+  },
+  "homepage": "https://github.com/anibaldanieldeleon/LiquidWindows#readme",
+  "devDependencies": {
+    "electron": "^44.10.1",
+    "node-addon-api": "^8.9.2",
+    "node-gyp": "^13.2.0"
+  }
+}
