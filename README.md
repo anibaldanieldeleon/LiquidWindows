@@ -1,7 +1,7 @@
-[![LiquidWindows · Live refraction for Electron on Windows](assets/cover.jpg)](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.0.0/LiquidWindows.mp4)
+[![LiquidWindows · Live refraction for Electron on Windows](assets/cover.jpg)](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.0.1/LiquidWindows.mp4)
 
 <p align="center">
-  <a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.0.0/LiquidWindows.mp4"><strong>Download the 16-second trailer</strong></a>
+  <a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.0.1/LiquidWindows.mp4"><strong>Download the 16-second trailer</strong></a>
   &nbsp; · &nbsp; <a href="#try-the-player">Try the player</a>
   &nbsp; · &nbsp; <a href="#install">Install</a>
   &nbsp; · &nbsp; <a href="#screen-capture-and-privacy">Capture &amp; privacy</a>
@@ -22,7 +22,7 @@ The native addon draws inside the window using Direct3D 11 and DirectComposition
 The clip shows the same player on one Windows 11 desktop. Acrylic follows your Windows settings, so its tint can differ on your machine.
 
 ```sh
-git clone --branch v1.0.0 https://github.com/anibaldanieldeleon/LiquidWindows.git
+git clone --branch v1.0.1 https://github.com/anibaldanieldeleon/LiquidWindows.git
 cd LiquidWindows
 npm ci
 npm run example
@@ -35,7 +35,7 @@ Drag the cover art to move the window. Press **G** to switch between Windows Acr
 In an Electron project, install the tagged release from GitHub.
 
 ```sh
-npm install github:anibaldanieldeleon/LiquidWindows#v1.0.0
+npm install github:anibaldanieldeleon/LiquidWindows#v1.0.1
 ```
 
 The package includes a Windows x64 binary and TypeScript declarations. Use it in the **main process**, after Electron is ready.

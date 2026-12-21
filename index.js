@@ -50,6 +50,7 @@ function attach(win, options = {}) {
     detached = true;
     for (const event of EVENTS) win.removeListener(event, update);
     win.removeListener("closed", detach);
+    screen.removeListener("display-metrics-changed", update);
     drop();
     if (protectionChanged && !win.isDestroyed()) win.setContentProtection(false);
   };
@@ -101,6 +102,8 @@ function attach(win, options = {}) {
     protectionChanged = true;
   }
   for (const event of EVENTS) win.on(event, update);
+  // A scale change in Settings fires no window event, but the lens needs the new scale.
+  screen.on("display-metrics-changed", update);
   win.once("closed", detach);
   update();
   return detached ? null : detach;

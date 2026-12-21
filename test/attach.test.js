@@ -23,16 +23,16 @@ function fixture(platform = "win32") {
     getNativeWindowHandle: () => Buffer.alloc(8),
     isContentProtected: () => state.protected, setContentProtection(v) { state.protected = v; },
   });
-  const screen = {
+  const screen = Object.assign(new EventEmitter(), {
     getDisplayMatching: () => ({ scaleFactor: state.scale }),
     dipToScreenRect: (_, rect) => rect,
-  };
+  });
   const module = {};
   vm.runInNewContext(readFileSync(require.resolve(".."), "utf8"), {
     module, __dirname: __dirname, process: { platform, arch: "x64" },
     require: id => id.endsWith(".node") ? native : id === "electron" ? { screen } : require(id),
   });
-  return { glass: module.exports, state, win, native, calls, events: () => calls.map(c => c[0]) };
+  return { glass: module.exports, state, win, screen, native, calls, events: () => calls.map(c => c[0]) };
 }
 
 test("unsupported platform leaves the window alone", () => {
@@ -70,6 +70,17 @@ test("a new display scale updates the native lens and radius", () => {
   assert.equal(calls[3][1].dpr, 1.5);
   assert.equal(calls[3][1].cornerRadius, 18);
   detach();
+});
+
+test("a scale change in Settings rebuilds the lens without a window event", () => {
+  const { glass, win, screen, state, calls, events } = fixture();
+  const detach = glass.attach(win);
+  state.scale = 2;
+  screen.emit("display-metrics-changed", {}, {}, ["scaleFactor"]);
+  assert.deepEqual(events(), ["create", "show", "destroy", "create", "show"]);
+  assert.equal(calls[3][1].dpr, 2);
+  detach();
+  assert.deepEqual(screen.eventNames(), []);
 });
 
 test("capture protection is restored on detach", () => {
