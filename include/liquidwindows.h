@@ -47,6 +47,17 @@ LW_API int32_t lw_attach(void* window, const lw_options* options);
 /* Moves, resizes or restyles one piece. Returns 0 when it is gone. */
 LW_API int32_t lw_update(int32_t glass, const lw_options* options);
 
+/* A card on your page that is a lens of its own, such as a text box or a chat bubble. Lengths as in lw_options,
+ * counted from the glass's top left. The lens is cut to the clip rectangle, as a scrolled list cuts its rows. */
+typedef struct lw_box {
+    float x, y, width, height, corner_radius;
+    float clip_x, clip_y, clip_width, clip_height;
+} lw_box;
+
+/* Replaces every box in one piece of glass; at most 64, and count 0 removes them. Cheap enough for every frame.
+ * Returns 0 when the glass is gone or a number is unusable. */
+LW_API int32_t lw_boxes(int32_t glass, const lw_box* boxes, int32_t count);
+
 /* Removes one piece. Closing the window removes all of them. */
 LW_API void lw_detach(int32_t glass);
 

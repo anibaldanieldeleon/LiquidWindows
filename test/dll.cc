@@ -166,6 +166,31 @@ int main(int argc, char** argv) {
     Pump(100);
     CHECK(Follows(window, behind));
 
+    // A box bends like a lens of its own: just inside its left edge the stripe from further in shows.
+    raise(HWND_TOPMOST);
+    const float scale = GetDpiForWindow(window) / 96.0f;
+    lw_box box{ 85 / scale, 60 / scale, 260 / scale, 120 / scale, 12, 0, 0, 500 / scale, 250 / scale };
+    const int edge = X + 200 + 86, middle = X + 200 + 215, row = Y + 150 + 120;
+    const int bare = Shade(edge, row), centre = Shade(middle, row);
+    CHECK(lw_boxes(glass, &box, 1));
+    Pump(150);
+    CHECK(std::abs(Shade(edge, row) - bare) > 100 && std::abs(Shade(middle, row) - centre) < 8);
+    SetWindowPos(window, nullptr, X + 200, Y + 150, 500, 240, SWP_NOZORDER | SWP_NOACTIVATE);
+    Pump(150);
+    CHECK(std::abs(Shade(edge, row) - bare) > 100);  // it stays through a resize
+    SetWindowPos(window, nullptr, X + 200, Y + 150, 500, 250, SWP_NOZORDER | SWP_NOACTIVATE);
+    box.clip_x = 100 / scale;
+    CHECK(lw_boxes(glass, &box, 1));
+    Pump(150);
+    CHECK(std::abs(Shade(edge, row) - bare) < 8);  // scrolled out of its list, its edge is cut away
+    box.clip_x = 0;
+    CHECK(lw_boxes(glass, &box, 1) && lw_boxes(glass, nullptr, 0));
+    Pump(150);
+    CHECK(std::abs(Shade(edge, row) - bare) < 8);
+    box.width = NAN;
+    CHECK(!lw_boxes(glass, &box, 1) && Fails("usable") && !lw_boxes(glass, &box, 65) && !lw_boxes(12345, nullptr, 0));
+    raise(HWND_NOTOPMOST);
+
     // A second piece, only over part of the window; then the pieces go one by one.
     o.x = 20; o.y = 20; o.width = 100; o.height = 60; o.bend = 0;
     const int piece = lw_attach(window, &o);

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "engine.h"
 #define LW_BUILD
@@ -30,6 +31,7 @@ struct Glass {
     UINT dpi = 0;
     RECT bounds{};
     lw::Look look;
+    std::vector<lw_box> boxes;
 };
 
 struct Host {
@@ -99,6 +101,16 @@ DWM_SYSTEMBACKDROP_TYPE Backdrop(HWND window, DWM_SYSTEMBACKDROP_TYPE wanted) {
     return now;
 }
 
+// The boxes in the panel's own pixels.
+void Reshape(const Glass& glass, float scale) {
+    std::vector<lw::Shape> shapes;
+    for (const lw_box& b : glass.boxes) {
+        shapes.push_back({ b.x * scale, b.y * scale, b.width * scale, b.height * scale, b.corner_radius * scale, b.clip_x * scale,
+                           b.clip_y * scale, (b.clip_x + b.clip_width) * scale, (b.clip_y + b.clip_height) * scale });
+    }
+    Engine::Get().Reshape(glass.panel, std::move(shapes));
+}
+
 // Makes every piece of glass match the window as it is now. Safe to call at any time.
 bool Sync(HWND window) {
     Host* host = Find(window);
@@ -151,6 +163,7 @@ bool Sync(HWND window) {
                 ok = false;
                 continue;
             }
+            Reshape(glass, scale);
         } else {
             if (!EqualRect(&at, &glass.bounds)) Engine::Get().Place(glass.panel, at);
             if (!SameLook(look, glass.look)) Engine::Get().Restyle(glass.panel, look);
@@ -335,6 +348,24 @@ int32_t lw_update(int32_t id, const lw_options* from) {
         if (it == host.glasses.end()) continue;
         it->second.options = options;
         return Sync(window) ? 1 : 0;
+    }
+    return Fail("no such glass on this thread");
+}
+
+int32_t lw_boxes(int32_t id, const lw_box* boxes, int32_t count) {
+    if (count < 0 || count > static_cast<int32_t>(lw::kMaxShapes) || (count && !boxes)) return Fail("between 0 and 64 boxes");
+    for (int32_t i = 0; i < count; ++i) {
+        const lw_box& b = boxes[i];
+        for (float n : { b.x, b.y, b.width, b.height, b.corner_radius, b.clip_x, b.clip_y, b.clip_width, b.clip_height })
+            if (!std::isfinite(n) || std::abs(n) > 32768) return Fail("a box has a number that is not usable");
+        if (b.width <= 0 || b.height <= 0 || b.corner_radius < 0 || b.clip_width < 0 || b.clip_height < 0) return Fail("a box has no size");
+    }
+    for (auto& [window, host] : t_hosts) {
+        auto it = host.glasses.find(id);
+        if (it == host.glasses.end()) continue;
+        it->second.boxes.assign(boxes, boxes + count);
+        if (it->second.panel) Reshape(it->second, it->second.dpi / 96.0f);
+        return 1;
     }
     return Fail("no such glass on this thread");
 }
