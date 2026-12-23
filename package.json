@@ -1,13 +1,13 @@
 {
   "name": "liquidwindows",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Live desktop refraction for Electron windows on Windows 11, rendered with Direct3D 11 and DirectComposition.",
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
     "index.js",
     "index.d.ts",
-    "prebuilds/",
+    "prebuilds/**/*.node",
     "src/",
     "binding.gyp"
   ],

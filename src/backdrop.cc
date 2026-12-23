@@ -153,6 +153,7 @@ void MagnifierReader::Close() {
 }
 
 void MagnifierReader::Run() {
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // real pixels in any app
     for (;;) {
         MsgWaitForMultipleObjectsEx(1, &request_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         MSG msg;

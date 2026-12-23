@@ -1,0 +1,60 @@
+/* LiquidWindows for any Windows app: live glass behind a window you own, or behind parts of it.
+ *
+ *     int glass = lw_attach(hwnd, NULL);   // the whole window, default look
+ *     if (!glass) puts(lw_error());
+ *
+ * The glass then follows the window by itself: moves, resizes, minimize, display scale and close.
+ * Your window has to be see-through where the glass should show. README.md has the setting for each UI kit.
+ *
+ * Windows 11 22H2+, 64-bit processes. Call every function on the thread that made the window (your UI
+ * thread); it needs a running message loop. MIT license. */
+#ifndef LIQUIDWINDOWS_H
+#define LIQUIDWINDOWS_H
+
+#include <stdint.h>
+
+#ifdef LW_BUILD
+#define LW_API __declspec(dllexport)
+#else
+#define LW_API __declspec(dllimport)
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Lengths are device-independent pixels (96 per inch). Fill this with lw_defaults, then change what you need. */
+typedef struct lw_options {
+    uint32_t size;              /* sizeof(lw_options); lw_defaults sets it */
+    float x, y, width, height;  /* the glass, from the client area's top left; width or height 0 = to its edge */
+    float corner_radius;        /* 8. Whole-window glass goes square while maximized or full screen */
+    float blur;                 /* 1.7 */
+    float bend;                 /* 1 = Apple's clear glass as measured on macOS 26; 0 = flat; at most 4 */
+    float saturation;           /* 1.08 */
+    int32_t hide_from_capture;  /* 1 = screenshots and screen sharing skip the window. Read by lw_attach only */
+    int32_t inside;             /* 1 = the glass sits in the window, under its child windows. Only for apps whose
+                                   whole UI is a child window (WebView2, CEF). Read by lw_attach only */
+} lw_options;
+
+/* 1 when the graphics card can draw the glass. */
+LW_API int32_t lw_supported(void);
+LW_API void lw_defaults(lw_options* options);
+
+/* Puts glass behind `window` (an HWND of this process). Returns its id, or 0: lw_error says why.
+ * Call it again with other x, y, width, height for more pieces. NULL options = the defaults. */
+LW_API int32_t lw_attach(void* window, const lw_options* options);
+
+/* Moves, resizes or restyles one piece. Returns 0 when it is gone. */
+LW_API int32_t lw_update(int32_t glass, const lw_options* options);
+
+/* Removes one piece. Closing the window removes all of them. */
+LW_API void lw_detach(int32_t glass);
+
+/* Why the last call on this thread failed. */
+LW_API const char* lw_error(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

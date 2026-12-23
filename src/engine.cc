@@ -134,6 +134,7 @@ int Engine::Create(const PanelSpec& spec, std::string* error) {
     const bool answered = Call([this, spec, result] {
         Panel panel;
         panel.anchor = spec.anchor;
+        panel.above = spec.above;
         panel.bounds = spec.bounds;
         panel.look = spec.look;
         panel.capturable = spec.capturable;
@@ -248,14 +249,14 @@ void Engine::Reshape(int id, std::vector<Shape> shapes) {
     });
 }
 
-void Engine::BeforeMove(HWND anchor, POINT delta) {
+void Engine::BeforeMove(HWND anchor, POINT delta, bool hold) {
     if (!running_ || shown_ <= 0) return;
     ++counters_.premoveAsked;
     auto done = NewEvent();
     if (!done.get()) return;
     // Most of a frame, never more: past that, the window would rather move late than stall the drag.
     const int64_t budgetUs = std::min(kPremoveCapUs, counters_.periodUs.load() * 3 / 4);
-    Post([this, anchor, delta, done] {
+    Post([this, anchor, delta, hold, done] {
         lastMoveUs_ = NowUs();
         bool any = false;
         for (auto& [id, panel] : panels_) {
@@ -264,7 +265,7 @@ void Engine::BeforeMove(HWND anchor, POINT delta) {
             panel.dirty = true;
             any = any || panel.shown;
         }
-        if (any) Tick(lastMoveUs_, true);
+        if (any) Tick(lastMoveUs_, true, hold);
         SetEvent(done.get());
     });
     const DWORD waitMs = static_cast<DWORD>(std::max<int64_t>(1, budgetUs / 1000));
@@ -275,9 +276,21 @@ void Engine::BeforeMove(HWND anchor, POINT delta) {
     }
 }
 
+void Engine::ShowHeld(HWND anchor) {
+    if (!running_ || shown_ <= 0) return;
+    Post([this, anchor] {
+        for (auto& [id, panel] : panels_) {
+            if (panel.anchor != anchor || !panel.held || !panel.chain) continue;
+            panel.held = false;
+            if (DeviceGone(panel.chain->Present(0, 0))) lost_ = true;
+        }
+    });
+}
+
 // ---- The engine thread ----
 
 void Engine::Run(HANDLE ready, HRESULT* startResult) {
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // real pixels in any app
     HRESULT hr = InitGpu();
     *startResult = hr;
     if (FAILED(hr)) running_ = false;
@@ -487,7 +500,7 @@ void Engine::Attach(Panel& panel, bool attach) {
     Count();
 }
 
-void Engine::Render(Panel& panel, bool boxes) {
+void Engine::Render(Panel& panel, bool boxes, bool hold) {
     if (!panel.target || !backdrop_.view) {
         panel.stale = false;  // nothing to draw yet; a stale flag here would keep the loop waking
         return;
@@ -501,7 +514,8 @@ void Engine::Render(Panel& panel, bool boxes) {
     const std::vector<Shape> none;
     HRESULT hr = lens_.Draw(device_.Get(), context_.Get(), backdrop_.view.Get(), size, origin, backdropVersion_,
                             panel.bounds, panel.look, boxes ? panel.shapes : none, panel.scratch, panel.target.Get());
-    if (SUCCEEDED(hr)) hr = panel.chain->Present(0, 0);
+    if (SUCCEEDED(hr) && !hold) hr = panel.chain->Present(0, 0);
+    panel.held = hold;
     if (DeviceGone(hr)) {
         lost_ = true;
         return;
@@ -517,7 +531,7 @@ void Engine::Render(Panel& panel, bool boxes) {
 
 // Reads the screen when it is due (or when the glass has moved past what was read), then draws every
 // shown panel whose picture is out of date.
-void Engine::Tick(int64_t now, bool premove) {
+void Engine::Tick(int64_t now, bool premove, bool hold) {
     if (lost_) return;
     if (source_ == Source::Magnifier) TakeRead(now);
     const Panel* first = nullptr;
@@ -548,7 +562,7 @@ void Engine::Tick(int64_t now, bool premove) {
         for (auto& [id, panel] : panels_) {
             if (!panel.shown) continue;
             const bool boxes = !dragging;
-            if (panel.dirty || panel.boxesOn != boxes || (panel.stale && boxes)) Render(panel, boxes);
+            if (panel.dirty || panel.boxesOn != boxes || (panel.stale && boxes)) Render(panel, boxes, hold);
         }
     };
     if (wantMagnifier) {
@@ -587,6 +601,11 @@ void Engine::GrabMagnifier(int64_t now, bool premove) {
     }
     std::vector<HWND> leaveOut;  // the windows the glass sits in: the glass must not see itself
     for (const auto& [hwnd, anchor] : anchors_) leaveOut.push_back(hwnd);
+    for (const auto& [id, panel] : panels_) {
+        const HWND above = panel.above;  // not std::find: that links 300 KB of vector code into the addon
+        if (above && std::none_of(leaveOut.begin(), leaveOut.end(), [above](HWND out) { return out == above; }))
+            leaveOut.push_back(above);
+    }
     ++counters_.magGrabs;
     const RECT drag = Around(kDragMarginPx);  // at rest, have the drag's wider read ready so a drag never makes one
     const SIZE warm = moving ? SIZE{} : SIZE{ drag.right - drag.left, drag.bottom - drag.top };

@@ -40,6 +40,7 @@ struct Counters {
 
 struct PanelSpec {
     HWND anchor = nullptr;
+    HWND above = nullptr;  // an app window drawn over the glass, left out of the screen reads like the anchor
     RECT bounds{};  // screen pixels
     Look look;
     bool capturable = true;  // the window stays visible to capturers, so the screen is read by the magnifier
@@ -64,13 +65,16 @@ public:
 
     // The anchor's own thread, from inside WM_WINDOWPOSCHANGING: draw its glass `delta` pixels further on
     // and wait for it, at most three quarters of a frame.
-    void BeforeMove(HWND anchor, POINT delta);
+    // `hold` keeps the picture back until ShowHeld, for a caller that waits before it moves the window.
+    void BeforeMove(HWND anchor, POINT delta, bool hold = false);
+    void ShowHeld(HWND anchor);
 
     const Counters& counters() const { return counters_; }
 
 private:
     struct Panel {
         HWND anchor = nullptr;
+        HWND above = nullptr;
         RECT bounds{};
         Look look;
         std::vector<Shape> shapes;
@@ -80,6 +84,7 @@ private:
         bool stale = false;  // drawn from an older screen read; redrawn by the next move, or a frame later
         bool boxesOn = false;  // the last draw included the composer and bubble lenses
         bool inTree = false;
+        bool held = false;  // drawn, not presented yet
         POINT offset{ LONG_MIN, LONG_MIN };  // inside the anchor's client area, as last committed
         ComPtr<IDCompositionVisual> visual;
         ComPtr<IDXGISwapChain1> chain;
@@ -107,8 +112,8 @@ private:
     HRESULT Embed(Panel& panel);
     void Position(Panel& panel);
     void Attach(Panel& panel, bool attach);
-    void Render(Panel& panel, bool boxes);
-    void Tick(int64_t now, bool premove = false);
+    void Render(Panel& panel, bool boxes, bool hold);
+    void Tick(int64_t now, bool premove = false, bool hold = false);
     void GrabMagnifier(int64_t now, bool premove);
     void TakeRead(int64_t now);
     void PollDuplication(int64_t now);
