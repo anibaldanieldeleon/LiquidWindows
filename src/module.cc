@@ -141,26 +141,27 @@ Napi::Value SetPanelParams(const Napi::CallbackInfo& info) {
     return info.Env().Undefined();
 }
 
-// Boxes that are lenses of their own, 9 numbers each in panel pixels: x, y, width, height, radius, then the
-// clip's left, top, right, bottom. An empty list leaves only the window's lens.
+// Boxes that are lenses of their own, 10 numbers each in panel pixels: x, y, width, height, radius, then the
+// clip's left, top, right, bottom, then 0 to 1 for pulling down a bright backdrop. An empty list leaves only the window's lens.
 Napi::Value SetPanelShapes(const Napi::CallbackInfo& info) {
     int id;
     if (!ReadId(info, &id) || info.Length() < 2 || !info[1].IsArray())
         return Fail(info.Env(), "setPanelShapes needs a panel id and an array of numbers");
     const Napi::Array numbers = info[1].As<Napi::Array>();
-    const uint32_t count = std::min<uint32_t>(numbers.Length() / 9, static_cast<uint32_t>(lw::kMaxShapes));
+    const uint32_t count = std::min<uint32_t>(numbers.Length() / 10, static_cast<uint32_t>(lw::kMaxShapes));
     std::vector<lw::Shape> shapes;
     shapes.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
-        float v[9];
+        float v[10];
         bool ok = true;
-        for (uint32_t k = 0; k < 9 && ok; ++k) {
-            const Napi::Value n = numbers.Get(i * 9 + k);
+        for (uint32_t k = 0; k < 10 && ok; ++k) {
+            const Napi::Value n = numbers.Get(i * 10 + k);
             ok = n.IsNumber() && std::isfinite(n.As<Napi::Number>().DoubleValue());
             if (ok) v[k] = static_cast<float>(std::clamp(n.As<Napi::Number>().DoubleValue(), -1e5, 1e5));
         }
         if (!ok || v[2] < 1 || v[3] < 1) continue;
-        shapes.push_back({ v[0], v[1], v[2], v[3], std::max(0.0f, v[4]), v[5], v[6], v[7], v[8] });
+        shapes.push_back({ v[0], v[1], v[2], v[3], std::max(0.0f, v[4]), v[5], v[6], v[7], v[8],
+                           std::clamp(v[9], 0.0f, 1.0f) });
     }
     Engine::Get().Reshape(id, std::move(shapes));
     return info.Env().Undefined();

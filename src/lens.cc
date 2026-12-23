@@ -26,7 +26,7 @@ cbuffer Params : register(b0) {
     float2 unused;
 };
 // Boxes that are lenses of their own: per box its rect (x, y, w, h), clip (left, top, right, bottom)
-// and (radius, 0, 0, 0). Inside a box its lens replaces the window's, so glass never stacks.
+// and (radius, dimBright, 0, 0). Inside a box its lens replaces the window's, so glass never stacks.
 cbuffer Shapes : register(b1) {
     uint shapeCount;
     float3 shapePad;
@@ -83,12 +83,20 @@ void edgeOf(float2 p, float2 centre, float2 half, float r, float pe, out float e
     outward *= side;
 }
 
-float3 lensAt(float2 at, float edge, float2 outward) {
+// White text needs a dark box, so a box can pull down what is bright behind it: brightness up to 0.2 stays as
+// it is, white ends at 0.33, and hues keep their ratio. That leaves white text at 4.5:1 or better.
+float3 pullDownBright(float3 c, float amount) {
+    float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float low = 0.33 - 0.13 * exp(-max(grey - 0.2, 0.0) / 0.13);
+    return c * lerp(1.0, min(grey, low) / max(grey, 0.001), amount);
+}
+
+float3 lensAt(float2 at, float edge, float2 outward, float dimBright) {
     float depthPt = max(-edge, 0.0) / dpr;
     float2 from = at - outward * bendPt(depthPt) * strength * dpr;
     float3 c = input.SampleLevel(edge_, (origin + from) * invInput, 0).rgb;
     float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
-    c = lerp(grey.xxx, c, saturation);
+    c = pullDownBright(lerp(grey.xxx, c, saturation), dimBright);
     // Measured tint: 0.95 x backdrop + 24.6/255, turning into 0.84 x + 69/255 over the outermost point.
     float rim = saturate(1.0 - depthPt);
     return c * lerp(0.95, 0.84, rim) + lerp(24.6, 69.0, rim) / 255.0;
@@ -98,7 +106,7 @@ float4 glass(float4 at : SV_Position) : SV_Target {
     float edge;
     float2 outward;
     edgeOf(at.xy, size * 0.5, size * 0.5, radius, 2.0, edge, outward);
-    float3 c = lensAt(at.xy, edge, outward);
+    float3 c = lensAt(at.xy, edge, outward, 0.0);
     for (uint i = 0; i < shapeCount; ++i) {
         float4 box = shapes[i * 3];
         float4 clip = shapes[i * 3 + 1];
@@ -109,7 +117,7 @@ float4 glass(float4 at : SV_Position) : SV_Target {
         float2 o;
         edgeOf(at.xy, centre, half, min(shapes[i * 3 + 2].x, min(half.x, half.y)), 2.2974, e, o);
         float k = saturate(0.5 - e);
-        if (k > 0.0) c = lerp(c, lensAt(at.xy, e, o), k);
+        if (k > 0.0) c = lerp(c, lensAt(at.xy, e, o, shapes[i * 3 + 2].y), k);
     }
     float inside = saturate(0.5 - edge);
     return float4(saturate(c) * inside, inside);
@@ -296,7 +304,7 @@ HRESULT Lens::Draw(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Sha
             const Shape& b = shapes[i];
             const float rows[3][4] = { { b.x, b.y, b.width, b.height },
                                        { b.clipLeft, b.clipTop, b.clipRight, b.clipBottom },
-                                       { b.radius, 0, 0, 0 } };
+                                       { b.radius, b.dimBright, 0, 0 } };
             memcpy(out->boxes[i * 3], rows, sizeof(rows));
         }
         context->Unmap(shapes_.Get(), 0);

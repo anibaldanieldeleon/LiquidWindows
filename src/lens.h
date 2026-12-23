@@ -24,6 +24,7 @@ struct Look {
 struct Shape {
     float x, y, width, height, radius;
     float clipLeft, clipTop, clipRight, clipBottom;  // the box is cut to this
+    float dimBright;                                 // 0 to 1: how much a bright backdrop is pulled down
 };
 constexpr size_t kMaxShapes = 64;
 

@@ -52,6 +52,8 @@ LW_API int32_t lw_update(int32_t glass, const lw_options* options);
 typedef struct lw_box {
     float x, y, width, height, corner_radius;
     float clip_x, clip_y, clip_width, clip_height;
+    float dim_bright;           /* 0 to 1: how much a bright backdrop is pulled down, so white text on the card stays
+                                   readable over a white window. Dark backdrops look the same either way */
 } lw_box;
 
 /* Replaces every box in one piece of glass; at most 64, and count 0 removes them. Cheap enough for every frame.

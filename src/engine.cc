@@ -230,7 +230,7 @@ static bool ShapesEqual(const std::vector<Shape>& a, const std::vector<Shape>& b
         const Shape& y = b[i];
         if (x.x != y.x || x.y != y.y || x.width != y.width || x.height != y.height ||
             x.radius != y.radius || x.clipLeft != y.clipLeft || x.clipTop != y.clipTop ||
-            x.clipRight != y.clipRight || x.clipBottom != y.clipBottom) {
+            x.clipRight != y.clipRight || x.clipBottom != y.clipBottom || x.dimBright != y.dimBright) {
             return false;
         }
     }

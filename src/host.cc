@@ -106,7 +106,7 @@ void Reshape(const Glass& glass, float scale) {
     std::vector<lw::Shape> shapes;
     for (const lw_box& b : glass.boxes) {
         shapes.push_back({ b.x * scale, b.y * scale, b.width * scale, b.height * scale, b.corner_radius * scale, b.clip_x * scale,
-                           b.clip_y * scale, (b.clip_x + b.clip_width) * scale, (b.clip_y + b.clip_height) * scale });
+                           b.clip_y * scale, (b.clip_x + b.clip_width) * scale, (b.clip_y + b.clip_height) * scale, std::clamp(b.dim_bright, 0.0f, 1.0f) });
     }
     Engine::Get().Reshape(glass.panel, std::move(shapes));
 }
@@ -356,7 +356,7 @@ int32_t lw_boxes(int32_t id, const lw_box* boxes, int32_t count) {
     if (count < 0 || count > static_cast<int32_t>(lw::kMaxShapes) || (count && !boxes)) return Fail("between 0 and 64 boxes");
     for (int32_t i = 0; i < count; ++i) {
         const lw_box& b = boxes[i];
-        for (float n : { b.x, b.y, b.width, b.height, b.corner_radius, b.clip_x, b.clip_y, b.clip_width, b.clip_height })
+        for (float n : { b.x, b.y, b.width, b.height, b.corner_radius, b.clip_x, b.clip_y, b.clip_width, b.clip_height, b.dim_bright })
             if (!std::isfinite(n) || std::abs(n) > 32768) return Fail("a box has a number that is not usable");
         if (b.width <= 0 || b.height <= 0 || b.corner_radius < 0 || b.clip_width < 0 || b.clip_height < 0) return Fail("a box has no size");
     }

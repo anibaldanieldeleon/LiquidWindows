@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
     // A box bends like a lens of its own: just inside its left edge the stripe from further in shows.
     raise(HWND_TOPMOST);
     const float scale = GetDpiForWindow(window) / 96.0f;
-    lw_box box{ 85 / scale, 60 / scale, 260 / scale, 120 / scale, 12, 0, 0, 500 / scale, 250 / scale };
+    lw_box box{ 85 / scale, 60 / scale, 260 / scale, 120 / scale, 12, 0, 0, 500 / scale, 250 / scale, 0 };
     const int edge = X + 200 + 86, middle = X + 200 + 215, row = Y + 150 + 120;
     const int bare = Shade(edge, row), centre = Shade(middle, row);
     CHECK(lw_boxes(glass, &box, 1));
