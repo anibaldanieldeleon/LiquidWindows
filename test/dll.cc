@@ -214,6 +214,14 @@ int main(int argc, char** argv) {
         DestroyWindow(window);
     }
     CHECK(Behinds() == 0);
+
+    // As wide as all screens together. With two screens, Windows' magnifier used to end the process here.
+    window = Make(GetSystemMetrics(SM_XVIRTUALSCREEN), Y, GetSystemMetrics(SM_CXVIRTUALSCREEN), 200, false);
+    CHECK(lw_attach(window, nullptr));
+    ShowWindow(window, SW_SHOWNA);
+    Pump(500);
+    CHECK(Behinds() == 1);
+    DestroyWindow(window);
     puts(failures ? "FAILED" : "PASS liquidwindows.dll");
     return failures;
 }

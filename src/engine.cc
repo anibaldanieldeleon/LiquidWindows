@@ -671,16 +671,23 @@ void Engine::PollDuplication(int64_t now) {
 
 // The screen the shown, capturable glass needs: its bounds plus the blur's reach plus `pad`.
 RECT Engine::Around(LONG pad) const {
-    RECT all{};
+    RECT all{}, glass{};
     for (const auto& [id, panel] : panels_) {
         if (!panel.shown || !panel.capturable) continue;
         RECT r = panel.bounds;
+        UnionRect(&glass, &glass, &r);
         const LONG grow = Lens::Reach(panel.look) + pad;
         InflateRect(&r, grow, grow);
         UnionRect(&all, &all, &r);
     }
     const RECT screen = VirtualScreen();
     IntersectRect(&all, &all, &screen);
+    // Magnification.dll reads past its buffer, and takes the process with it, when asked for more than the primary
+    // screen's size. The most it may read stays centered on the glass, so every `pad` is cut at the same place.
+    const LONG w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    const LONG x = (glass.left + glass.right - w) / 2, y = (glass.top + glass.bottom - h) / 2;
+    const RECT most{ x, y, x + w, y + h };
+    IntersectRect(&all, &all, &most);
     return all;
 }
 

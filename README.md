@@ -23,7 +23,7 @@ There are two ways to use it: an [Electron package](#install-in-electron), and a
 The clip shows the same player on one Windows 11 desktop. Acrylic follows your Windows settings, so its tint can differ on your machine.
 
 ```sh
-git clone --branch v1.1.0 https://github.com/anibaldanieldeleon/LiquidWindows.git
+git clone --branch v1.1.1 https://github.com/anibaldanieldeleon/LiquidWindows.git
 cd LiquidWindows
 npm ci
 npm run example
@@ -36,7 +36,7 @@ Drag the cover art to move the window. Press **G** to switch between Windows Acr
 In an Electron project, install the tagged release from GitHub.
 
 ```sh
-npm install github:anibaldanieldeleon/LiquidWindows#v1.1.0
+npm install github:anibaldanieldeleon/LiquidWindows#v1.1.1
 ```
 
 The package includes a Windows x64 binary and TypeScript declarations. Use it in the **main process**, after Electron is ready.
@@ -87,7 +87,7 @@ If you package with ASAR, unpack the native `.node` file. A solid page backgroun
 
 ## Any other app
 
-Download [LiquidWindows-1.1.0-any-app.zip](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.0/LiquidWindows-1.1.0-any-app.zip) and put `liquidwindows.dll` next to your program. The same files are in this repository. Then attach the glass to your window's handle (`HWND`). The glass follows the window from there, and closing the window removes it.
+Download [LiquidWindows-1.1.1-any-app.zip](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.1/LiquidWindows-1.1.1-any-app.zip) and put `liquidwindows.dll` next to your program. The same files are in this repository. Then attach the glass to your window's handle (`HWND`). The glass follows the window from there, and closing the window removes it.
 
 **C or C++**, with [`liquidwindows.h`](include/liquidwindows.h) and [`liquidwindows.lib`](prebuilds/win32-x64/liquidwindows.lib):
 
@@ -128,6 +128,7 @@ Know these limits before you ship it:
 - Attach only to windows of your own process, on the thread that created them.
 - The glass is a second window that moves with yours. In a drag test at 60 Hz, 5 of 1,079 frames showed the two one step apart. An app that animates its own window can show more.
 - In Tk, clicks on the empty glass go to whatever is behind the window.
+- On a screen larger than your main one, glass over a full-size window refreshes only up to the main screen's size, around the middle.
 - It was checked at 100% display scale.
 
 ## Screen capture and privacy
