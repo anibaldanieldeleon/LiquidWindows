@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiquidWindows: liquid glass for Windows 11 apps (Electron, WPF, Qt)</title>
+<meta name="description" content="Open source liquid glass for Windows 11 apps. Bends the desktop along the edges of your window instead of only blurring it. For Electron, WPF, WinForms, Qt, Tk, WebView2 and C.">
+<link rel="canonical" href="https://anibaldanieldeleon.github.io/LiquidWindows/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="LiquidWindows: liquid glass for Windows 11 apps">
+<meta property="og:description" content="Bends the desktop along the edges of your app's window instead of only blurring it. Electron, WPF, WinForms, Qt, Tk, WebView2 and C. MIT.">
+<meta property="og:url" content="https://anibaldanieldeleon.github.io/LiquidWindows/">
+<meta property="og:image" content="https://anibaldanieldeleon.github.io/LiquidWindows/preview.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#070a0e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2338566b'/%3E%3Cpath d='M0 24C10 24 12 10 32 8v16a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z' fill='%23dbe6ee'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: dark; --ink: #fafbfc; --soft: #bbcddb; --line: #26323d; --page: #070a0e; --code: #0e141b; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+main, footer { width: min(1120px, 100% - 40px); margin-inline: auto; }
+h1, h2 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; margin: 0; }
+h1 { font-size: clamp(42px, 8vw, 84px); padding-top: clamp(40px, 7vw, 88px); }
+h2 { font-size: clamp(26px, 3.4vw, 36px); }
+h3 { font-size: 17px; margin: 0 0 8px; }
+p { margin: 0; max-width: 64ch; text-wrap: pretty; }
+.lead { margin-top: 18px; font-size: clamp(18px, 2.2vw, 22px); line-height: 1.45; color: var(--soft); }
+a { color: var(--ink); text-underline-offset: 4px; text-decoration-color: #6f8799; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+.links { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 28px 0 40px; align-items: center; }
+.links a:first-child { background: var(--ink); color: var(--page); text-decoration: none; font-weight: 600; padding: 11px 20px; border-radius: 8px; }
+.links a:first-child:hover { background: #dbe6ee; }
+video, img { display: block; width: 100%; height: auto; border-radius: 10px; }
+.note { margin-top: 12px; font-size: 15px; color: var(--soft); }
+section { padding-top: clamp(64px, 9vw, 112px); }
+h2 + p { margin-top: 14px; color: var(--soft); }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 32px; margin-top: 32px; }
+.two > div { min-width: 0; }
+pre { margin: 0; padding: 18px 20px; background: var(--code); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font: 14px/1.65 "Cascadia Code", Consolas, monospace; }
+pre + h3 { margin-top: 24px; }
+code { font-family: "Cascadia Code", Consolas, monospace; font-size: .92em; }
+pre code { font-size: inherit; }
+figure { margin: 32px 0 0; }
+figure img { max-width: 860px; }
+ul { margin: 20px 0 0; padding-left: 20px; max-width: 68ch; color: var(--soft); }
+li + li { margin-top: 8px; }
+footer { margin-top: clamp(64px, 9vw, 112px); padding: 28px 0 48px; border-top: 1px solid var(--line); color: var(--soft); font-size: 15px; display: flex; flex-wrap: wrap; gap: 8px 28px; }
+</style>
+</head>
+<body>
+<main>
+<h1>LiquidWindows</h1>
+<p class="lead">Liquid glass for Windows 11 apps. It bends the desktop along the edges of your window, live, where Windows Acrylic only blurs it. Works with Electron, WPF, WinForms, Qt, Tk, WebView2 and plain C.</p>
+<div class="links">
+<a href="https://github.com/anibaldanieldeleon/LiquidWindows">Get it on GitHub</a>
+<a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.1/LiquidWindows-1.1.1-any-app.zip">Download the DLL (zip)</a>
+</div>
+<video src="glass.mp4" poster="glass.webp" width="1280" height="720" autoplay muted loop playsinline controls preload="none" aria-label="A music player window with LiquidWindows glass is dragged over a wallpaper, then shown once with Windows Acrylic and once with LiquidWindows"></video>
+<p class="note">The same Electron player with Windows Acrylic and with LiquidWindows. Acrylic follows your Windows settings, so its tint can look different on your PC.</p>
+
+<section>
+<h2>Add it to your app</h2>
+<p>You attach the glass to a window once. It follows moves, resizing, minimize, restore and close by itself.</p>
+<div class="two">
+<div>
+<h3>Electron</h3>
+<pre tabindex="0"><code>npm install github:anibaldanieldeleon/LiquidWindows#v1.1.1</code></pre>
+<h3>In the main process</h3>
+<pre tabindex="0"><code>const glass = require("liquidwindows");
+
+const win = new BrowserWindow({
+  titleBarStyle: "hidden",
+  backgroundColor: "#00000000",
+  backgroundMaterial: "acrylic",
+});
+glass.attach(win, { cornerRadius: 8 });</code></pre>
+<p class="note">Do this once Electron is ready, and keep the background of your page transparent. If the PC can't draw the glass, <code>attach</code> returns <code>null</code> and the window keeps its normal backdrop. The binary is included, so nothing gets compiled.</p>
+</div>
+<div>
+<h3>C and C++</h3>
+<pre tabindex="0"><code>if (!lw_attach(hwnd, NULL)) puts(lw_error());</code></pre>
+<h3>C#</h3>
+<pre tabindex="0"><code>var glass = new LiquidWindows.Glass(handle);</code></pre>
+<h3>Python</h3>
+<pre tabindex="0"><code>glass = liquidwindows.attach(hwnd, corner_radius=12)</code></pre>
+<p class="note">Put <code>liquidwindows.dll</code> next to your program and make the window see-through where the glass goes. The <a href="https://github.com/anibaldanieldeleon/LiquidWindows#any-other-app">README has the setting for each UI kit</a>.</p>
+</div>
+</div>
+</section>
+
+<section>
+<h2>Checked in six kinds of windows</h2>
+<p>Plain C, WPF, WinForms, Qt, Tk and WebView2. Each one is a small app over the same striped picture, so you can see where the edges bend.</p>
+<figure>
+<img src="any-app.webp" width="1140" height="990" loading="lazy" decoding="async" alt="Six test windows over diagonal stripes: plain C, WPF, WinForms, Qt, Tk and WebView2. The stripes curve at the edges of every window, and the buttons stay sharp.">
+</figure>
+</section>
+
+<section>
+<h2>Know these limits first</h2>
+<ul>
+<li>It needs Windows 11 22H2 or later on x64. There is no ARM64 build yet.</li>
+<li>Outside Electron, the glass is a second window that moves with yours. In a drag test at 60 Hz, 5 of 1,079 frames showed the two one step apart.</li>
+<li>Fast dragging can briefly show an earlier picture of the desktop.</li>
+<li>The DLL was checked at 100% display scale, on one PC. Reports from other graphics cards and scales help.</li>
+</ul>
+</section>
+
+<section>
+<h2>What it reads from your screen</h2>
+<p>To bend what is behind your window, it reads the pixels around it through the Windows Magnification API and leaves your own window out. The pixels stay in memory on your PC. There is no recording, no file upload and no network code.</p>
+</section>
+</main>
+<footer>
+<span>MIT license, Anibal Deleon</span>
+<a href="https://github.com/anibaldanieldeleon/LiquidWindows">Source</a>
+<a href="https://github.com/anibaldanieldeleon/LiquidWindows/issues">Report a problem</a>
+</footer>
+<script>
+// Nobody who asked for less motion gets a moving picture unasked; the play button stays.
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) document.querySelector("video").autoplay = false;
+</script>
+</body>
+</html>
