@@ -1,7 +1,7 @@
-[![LiquidWindows · Live refraction for Windows apps](assets/cover.jpg)](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.0.1/LiquidWindows.mp4)
+[![LiquidWindows · Live refraction for Windows apps](assets/cover.jpg)](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.1/LiquidWindows-any-app-60.mp4)
 
 <p align="center">
-  <a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.0.1/LiquidWindows.mp4"><strong>Download the 16-second trailer</strong></a>
+  <a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.1/LiquidWindows-any-app-60.mp4"><strong>Download the 15-second trailer</strong></a>
   &nbsp; · &nbsp; <a href="#try-the-player">Try the player</a>
   &nbsp; · &nbsp; <a href="#install-in-electron">Electron</a>
   &nbsp; · &nbsp; <a href="#any-other-app">Any other app</a>
