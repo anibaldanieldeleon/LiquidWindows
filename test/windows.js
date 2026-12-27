@@ -42,6 +42,19 @@ app.whenReady().then(async () => {
     win.setBounds({ x: left, y: bounds.y, width: right - left, height: 200 });
     await until(s => s.renders > wide, "No redraw at full width");
     await wait(400);
+    // Three pieces in one window, one with boxes, all inside it.
+    win.setBounds({ ...bounds, width: 480, height: 240 });
+    const side = glass.attach(win, { width: 120, boxes: [{ x: 10, y: 10, width: 60, height: 40, cornerRadius: 8 }] });
+    const strip = glass.attach(win, { x: 120, height: 32 });
+    await until(s => s.embeddedPanels === 3, "Three pieces did not fit in one window");
+    assert.equal(side.state(), "live");
+    const before = glass.native._stats().renders;
+    assert.ok(side.update({ width: 160, boxes: [] }) && strip.update({ x: 160 }));
+    await until(s => s.renders > before, "No redraw after an update");
+    side();
+    strip();
+    await until(s => s.panels === 1, "A piece leaked on detach");
+    assert.equal(side.update({ x: 1 }), false);
     detach();
     detach();
     await until(s => s.panels === 0, "Panel leaked on detach");

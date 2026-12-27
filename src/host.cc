@@ -4,16 +4,21 @@
 // would cover its UI. The glass gets a window of its own instead, kept right behind the app's. `inside` skips
 // that for apps drawn in a child window, as Electron's are.
 #include <windows.h>
+#include <windowsx.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "engine.h"
+#include "layout.h"
 #define LW_BUILD
 #include "../include/liquidwindows.h"
 
@@ -40,7 +45,8 @@ struct Host {
     DWORD affinity = WDA_NONE;  // the app's own capture setting, put back at the end
     DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_AUTO;  // and its own Mica or Acrylic
     bool hidden = false;
-    bool moves = true;  // moves can be drawn ahead of time
+    bool watched = false;  // UpdateLayeredWindow draws it, so OnWatch looks where it is
+    bool clicks = false;  // the glass takes the clicks the see-through window lets through
     bool dragging = false;
     std::map<int, Glass> glasses;
 };
@@ -49,6 +55,8 @@ struct Host {
 thread_local std::map<HWND, Host> t_hosts;
 thread_local std::string t_error;
 std::atomic<int> g_nextId{ 1 };
+std::mutex g_windowsLock;
+std::map<int, HWND> g_windows;  // glass id -> its window, for calls from other threads
 
 int Fail(std::string why) {
     t_error = std::move(why);
@@ -70,6 +78,21 @@ bool Visible(HWND window) {
     DWORD cloaked = 0;  // on another virtual desktop, for one
     DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
     return IsWindowVisible(window) && !IsIconic(window) && !cloaked;
+}
+
+// UpdateLayeredWindow draws over the whole window, and moves it without telling it: its client area stays where the
+// last SetWindowPos put it.
+bool DrawnWhole(HWND window) {
+    DWORD flags = 0;  // none before its first picture, and no answer after it
+    return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_LAYERED) && (!GetLayeredWindowAttributes(window, nullptr, nullptr, &flags) || !flags);
+}
+
+// The part of the window the app draws, on the screen.
+bool Drawn(HWND window, RECT* drawn) {
+    if (DrawnWhole(window)) return GetWindowRect(window, drawn);
+    if (!GetClientRect(window, drawn)) return false;
+    MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(drawn), 2);
+    return true;
 }
 
 bool FillsScreen(HWND window, const RECT& client) {
@@ -101,6 +124,38 @@ DWM_SYSTEMBACKDROP_TYPE Backdrop(HWND window, DWM_SYSTEMBACKDROP_TYPE wanted) {
     return now;
 }
 
+// A window that is see-through by a color key (Tk, WinForms) lets clicks on those pixels through to whatever is
+// behind it. There the glass takes them and hands them on (OnBehind). It covers the glass only: around it, a
+// click still belongs to the window below.
+void TakeClicks(HWND window, Host& host, const RECT& client) {
+    DWORD flags = 0;
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    const bool wanted = (style & WS_EX_LAYERED) && !(style & WS_EX_TRANSPARENT) &&
+                        GetLayeredWindowAttributes(window, nullptr, nullptr, &flags) && (flags & LWA_COLORKEY);
+    if (wanted != host.clicks) {
+        const LONG_PTR behind = GetWindowLongPtrW(host.behind, GWL_EXSTYLE);
+        SetWindowLongPtrW(host.behind, GWL_EXSTYLE, wanted ? behind & ~WS_EX_TRANSPARENT : behind | WS_EX_TRANSPARENT);
+        SetWindowLongPtrW(host.behind, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(wanted ? window : nullptr));
+        if (!wanted) SetWindowRgn(host.behind, nullptr, FALSE);
+        host.clicks = wanted;
+    }
+    if (!wanted) return;
+    const HRGN all = CreateRectRgn(0, 0, 0, 0);
+    for (const auto& [id, glass] : host.glasses) {
+        if (!glass.shown) continue;
+        const RECT& b = glass.bounds;
+        const HRGN piece = CreateRectRgn(b.left - client.left, b.top - client.top, b.right - client.left, b.bottom - client.top);
+        CombineRgn(all, all, piece, RGN_OR);
+        DeleteObject(piece);
+    }
+    const HRGN now = CreateRectRgn(0, 0, 0, 0);
+    if (GetWindowRgn(host.behind, now) != ERROR && EqualRgn(now, all)) DeleteObject(all);
+    else SetWindowRgn(host.behind, all, FALSE);  // takes the region over
+    DeleteObject(now);
+}
+
+void CALLBACK OnWatch(HWND behind, UINT, UINT_PTR, DWORD);
+
 // The boxes in the panel's own pixels.
 void Reshape(const Glass& glass, float scale) {
     std::vector<lw::Shape> shapes;
@@ -117,12 +172,12 @@ bool Sync(HWND window) {
     if (!host) return false;
     RealPixels pixels;
     RECT client;
-    if (!GetClientRect(window, &client)) return false;
-    MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&client), 2);
+    if (!Drawn(window, &client)) return false;
     const bool visible = Visible(window) && !IsRectEmpty(&client);
     if (host->behind) {
         Backdrop(window, DWMSBT_NONE);
         PlaceBehind(window, host->behind, client, visible);
+        if (!host->watched && DrawnWhole(window)) host->watched = SetTimer(host->behind, 1, 15, OnWatch) != 0;
     }
 
     const UINT dpi = GetDpiForWindow(host->behind ? host->behind : window);
@@ -130,10 +185,7 @@ bool Sync(HWND window) {
     bool ok = true;
     for (auto& [id, glass] : host->glasses) {
         const lw_options& o = glass.options;
-        const auto px = [scale](float dips) { return static_cast<LONG>(std::lround(dips * scale)); };
-        RECT at{ client.left + px(o.x), client.top + px(o.y), client.right, client.bottom };
-        if (o.width > 0) at.right = at.left + px(o.width);
-        if (o.height > 0) at.bottom = at.top + px(o.height);
+        RECT at = lw::PieceOn(client, scale, o.x, o.y, o.width, o.height);
         const bool whole = EqualRect(&at, &client);
         if (!visible || !IntersectRect(&at, &at, &client)) {
             if (glass.shown) Engine::Get().Show(glass.panel, false);
@@ -174,30 +226,46 @@ bool Sync(HWND window) {
         if (!glass.shown) Engine::Get().Show(glass.panel, true);
         glass.shown = true;
     }
+    if (host->behind) TakeClicks(window, *host, client);
     return ok;
+}
+
+// UpdateLayeredWindow moves and resizes a window without a message or an event, so those get looked at.
+void CALLBACK OnWatch(HWND behind, UINT, UINT_PTR, DWORD) {
+    for (const auto& [window, host] : t_hosts) {
+        if (host.behind != behind) continue;
+        RECT drawn, glass;
+        const bool moved = GetWindowRect(window, &drawn) && GetWindowRect(behind, &glass) && !EqualRect(&drawn, &glass);
+        if (Visible(window) && (moved || !IsWindowVisible(behind))) Sync(window);
+        return;
+    }
 }
 
 // The window is about to move without changing size: draw the glass for the new place, then take it there.
 //
-// Windows can show a frame in which only one of two windows has moved. Measured with plain windows at 60 Hz:
-// 54 of 810 frames when they moved at a random moment, 0 of 540 right after a refresh. So a drag waits for the
-// refresh. Other moves do not: an app that animates its own window would drop to half speed.
+// Windows can show a frame in which only one of two windows has moved. Moving both in one DeferWindowPos batch made
+// that twice as common, in films of both ways taken in turns. A drag waits for the refresh first, so the move lands
+// early in a frame. Other moves do not: an app that animates its own window would drop to half speed.
 void MoveAhead(HWND window, const WINDOWPOS& to) {
     Host* host = Find(window);
-    RECT now;
-    if (!host || !host->moves || (to.flags & SWP_NOMOVE) || !Visible(window) || !GetWindowRect(window, &now)) return;
-    const POINT by{ to.x - now.left, to.y - now.top };
+    RECT now;  // in the units of the app's own DPI mode, as `to` is
+    if (!host || (to.flags & SWP_NOMOVE) || !Visible(window) || !GetWindowRect(window, &now)) return;
     const bool sameSize = (to.flags & SWP_NOSIZE) || (to.cx == now.right - now.left && to.cy == now.bottom - now.top);
-    if (!sameSize || (!by.x && !by.y)) return;
+    if (!sameSize || (to.x == now.left && to.y == now.top)) return;
+    POINT from{ now.left, now.top }, place{ to.x, to.y };
+    LogicalToPhysicalPointForPerMonitorDPI(window, &from);  // to real pixels; no change for a per-monitor aware app
+    LogicalToPhysicalPointForPerMonitorDPI(window, &place);
+    const POINT by{ place.x - from.x, place.y - from.y };
     const HWND behind = host->behind;
     for (auto& [id, glass] : host->glasses) OffsetRect(&glass.bounds, by.x, by.y);
     Engine::Get().BeforeMove(behind ? behind : window, by, behind && host->dragging);
     if (!behind) return;
     if (host->dragging) DwmFlush();
+    RealPixels pixels;
     RECT at;
     GetWindowRect(behind, &at);
     SetWindowPos(behind, nullptr, at.left + by.x, at.top + by.y, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
     Engine::Get().ShowHeld(behind);
 }
 
@@ -208,6 +276,10 @@ void Forget(HWND window) {
     if (it == t_hosts.end()) return;
     Host host = std::move(it->second);
     t_hosts.erase(it);
+    {
+        std::lock_guard<std::mutex> lock(g_windowsLock);
+        for (const auto& [id, glass] : host.glasses) g_windows.erase(id);
+    }
     RemoveWindowSubclass(window, OnMessage, kHookId);
     if (host.cloak) UnhookWinEvent(host.cloak);
     for (const auto& [id, glass] : host.glasses) if (glass.panel) Engine::Get().Destroy(glass.panel);
@@ -239,10 +311,45 @@ void CALLBACK OnCloak(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWOR
     if (object == OBJID_WINDOW) Sync(window);
 }
 
+// The control at a point on the screen, or the window itself. ChildWindowFromPointEx finds none in a window with a
+// color key.
+HWND ControlAt(HWND window, POINT at) {
+    for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        RECT r;
+        if (IsWindowVisible(child) && IsWindowEnabled(child) && !(GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_TRANSPARENT) &&
+            GetWindowRect(child, &r) && PtInRect(&r, at)) return ControlAt(child, at);
+    }
+    return window;
+}
+
+// The glass's own window. While it takes clicks, they go on to the app: to the control under the pointer, or to
+// the window's frame when the app says that spot is its title bar.
+LRESULT CALLBACK OnBehind(HWND behind, UINT message, WPARAM wParam, LPARAM lParam) {
+    const HWND app = reinterpret_cast<HWND>(GetWindowLongPtrW(behind, GWLP_USERDATA));
+    if (!app) return DefWindowProcW(behind, message, wParam, lParam);
+    if (message == WM_MOUSEACTIVATE) {
+        if (!(GetWindowLongPtrW(app, GWL_EXSTYLE) & WS_EX_NOACTIVATE)) SetForegroundWindow(app);
+        return MA_NOACTIVATE;
+    }
+    const bool wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
+    if (message != WM_SETCURSOR && (message < WM_MOUSEFIRST || message > WM_MOUSELAST)) return DefWindowProcW(behind, message, wParam, lParam);
+    POINT at;
+    if (message == WM_SETCURSOR) GetCursorPos(&at);
+    else at = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+    if (message != WM_SETCURSOR && !wheel) ClientToScreen(behind, &at);
+    const LRESULT spot = SendMessageW(app, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y));
+    const HWND to = ControlAt(app, at);
+    if (message == WM_SETCURSOR) return SendMessageW(to, message, reinterpret_cast<WPARAM>(to), MAKELPARAM(spot, HIWORD(lParam)));
+    if (!wheel && spot != HTCLIENT && spot != HTNOWHERE && spot != HTTRANSPARENT && to == app)
+        return SendMessageW(app, message - WM_MOUSEMOVE + WM_NCMOUSEMOVE, spot, MAKELPARAM(at.x, at.y));
+    if (!wheel) ScreenToClient(to, &at);
+    return PostMessageW(to, message, wParam, MAKELPARAM(at.x, at.y));
+}
+
 HWND MakeBehind() {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{ sizeof(wc) };
-    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpfnWndProc = OnBehind;
     wc.hInstance = instance;
     wc.lpszClassName = kBehindClass;
     RegisterClassExW(&wc);  // fails harmlessly the second time
@@ -290,13 +397,99 @@ bool MakeHost(HWND window, const lw_options& options) {
         return Fail("Windows refused to watch this window");
     }
     if (host.behind) host.backdrop = Backdrop(window, DWMSBT_NONE);
-    // shortcut: an app that is not per-monitor DPI aware gets moves in scaled pixels, so its glass follows a
-    // frame late instead of being drawn ahead. Convert the points if someone needs it.
-    host.moves = GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(window)) == DPI_AWARENESS_PER_MONITOR_AWARE;
     host.cloak = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OnCloak, GetCurrentProcessId(),
                                  GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
     t_hosts.emplace(window, std::move(host));
     return true;
+}
+
+// ---- Calls from another thread of the app run on the window's own thread: a hook there answers one message.
+
+struct Errand {
+    std::function<int32_t()> run;
+    int32_t result = 0;
+    std::string error;
+};
+
+UINT ErrandMessage() {
+    static const UINT message = RegisterWindowMessageW(L"LiquidWindowsErrand");
+    return message;
+}
+
+LRESULT CALLBACK OnHook(int code, WPARAM wParam, LPARAM lParam) {
+    const auto* sent = reinterpret_cast<const CWPSTRUCT*>(lParam);
+    if (code == HC_ACTION && sent->message == ErrandMessage() && sent->wParam == GetCurrentProcessId()) {
+        const std::unique_ptr<std::shared_ptr<Errand>> errand(reinterpret_cast<std::shared_ptr<Errand>*>(sent->lParam));
+        Errand& e = **errand;
+        e.result = e.run();
+        e.error = t_error;
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+int32_t OnThreadOf(HWND window, std::function<int32_t()> run) {
+    const DWORD thread = GetWindowThreadProcessId(window, nullptr);
+    if (!thread) return Fail("the window is gone");
+    if (thread == GetCurrentThreadId()) return run();
+    static std::mutex oneAtATime;  // two hooks on one thread would both answer
+    std::unique_lock<std::mutex> lock(oneAtATime, std::defer_lock);
+    while (!lock.try_lock()) {  // keep answering messages: the window's thread may be waiting for this one
+        MSG msg;
+        PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        Sleep(1);
+    }
+    const HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, OnHook, nullptr, thread);
+    if (!hook) return Fail("Windows refused to reach the window's thread");
+    auto errand = std::make_shared<Errand>();
+    errand->run = std::move(run);
+    auto* sent = new std::shared_ptr<Errand>(errand);  // the hook deletes it
+    DWORD_PTR ignored;
+    // Past the timeout the window may still be busy with it, so the errand owns everything it needs.
+    const LRESULT answered = SendMessageTimeoutW(window, ErrandMessage(), GetCurrentProcessId(), reinterpret_cast<LPARAM>(sent), SMTO_NORMAL, 5000, &ignored);
+    UnhookWindowsHookEx(hook);
+    if (!answered) return Fail("the window did not answer");
+    t_error = errand->error;
+    return errand->result;
+}
+
+HWND WindowOf(int32_t id) {
+    std::lock_guard<std::mutex> lock(g_windowsLock);
+    auto it = g_windows.find(id);
+    return it == g_windows.end() ? nullptr : it->second;
+}
+
+int32_t Attach(HWND window, const lw_options& options) {
+    // The engine's thread runs this code until the process ends, so the DLL must not unload.
+    HMODULE self;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&lw_attach), &self);
+    Host* host = Find(window);
+    if (host && (host->hidden != !!options.hide_from_capture || !host->behind != !!options.inside))
+        return Fail("every piece of glass in one window needs the same hide_from_capture and inside");
+    if (!host && !MakeHost(window, options)) return 0;
+    const int id = g_nextId++;
+    Find(window)->glasses[id].options = options;
+    {
+        std::lock_guard<std::mutex> lock(g_windowsLock);
+        g_windows[id] = window;
+    }
+    if (!Sync(window)) {
+        const std::string why = t_error;
+        lw_detach(id);
+        return Fail(why);
+    }
+    return id;
+}
+
+// Runs `run` with the glass on its window's thread.
+int32_t WithGlass(int32_t id, std::function<int32_t(HWND, Host&, Glass&)> run) {
+    const HWND window = WindowOf(id);
+    if (!window) return Fail("no such glass");
+    return OnThreadOf(window, [id, window, run = std::move(run)]() -> int32_t {
+        Host* host = Find(window);
+        if (!host || !host->glasses.count(id)) return Fail("no such glass");
+        return run(window, *host, host->glasses[id]);
+    });
 }
 
 }  // namespace
@@ -316,40 +509,20 @@ const char* lw_error(void) {
 int32_t lw_attach(void* handle, const lw_options* from) {
     const HWND window = GetAncestor(static_cast<HWND>(handle), GA_ROOT);  // some kits hand out a child window
     DWORD process = 0;
-    const DWORD thread = window ? GetWindowThreadProcessId(window, &process) : 0;
-    if (!thread) return Fail("not a window");
+    if (!window || !GetWindowThreadProcessId(window, &process)) return Fail("not a window");
     if (process != GetCurrentProcessId()) return Fail("the window belongs to another process");
-    if (thread != GetCurrentThreadId()) return Fail("call this on the thread that made the window");
     lw_options options;
     if (!Read(from, &options) || !lw_supported()) return 0;
-    // The engine's thread runs this code until the process ends, so the DLL must not unload.
-    HMODULE self;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                       reinterpret_cast<LPCWSTR>(&lw_attach), &self);
-    Host* host = Find(window);
-    if (host && (host->hidden != !!options.hide_from_capture || !host->behind != !!options.inside))
-        return Fail("every piece of glass in one window needs the same hide_from_capture and inside");
-    if (!host && !MakeHost(window, options)) return 0;
-    const int id = g_nextId++;
-    Find(window)->glasses[id].options = options;
-    if (!Sync(window)) {
-        const std::string why = t_error;
-        lw_detach(id);
-        return Fail(why);
-    }
-    return id;
+    return OnThreadOf(window, [window, options] { return Attach(window, options); });
 }
 
 int32_t lw_update(int32_t id, const lw_options* from) {
     lw_options options;
     if (!Read(from, &options)) return 0;
-    for (auto& [window, host] : t_hosts) {
-        auto it = host.glasses.find(id);
-        if (it == host.glasses.end()) continue;
-        it->second.options = options;
+    return WithGlass(id, [options](HWND window, Host&, Glass& glass) {
+        glass.options = options;
         return Sync(window) ? 1 : 0;
-    }
-    return Fail("no such glass on this thread");
+    });
 }
 
 int32_t lw_boxes(int32_t id, const lw_box* boxes, int32_t count) {
@@ -360,23 +533,29 @@ int32_t lw_boxes(int32_t id, const lw_box* boxes, int32_t count) {
             if (!std::isfinite(n) || std::abs(n) > 32768) return Fail("a box has a number that is not usable");
         if (b.width <= 0 || b.height <= 0 || b.corner_radius < 0 || b.clip_width < 0 || b.clip_height < 0) return Fail("a box has no size");
     }
-    for (auto& [window, host] : t_hosts) {
-        auto it = host.glasses.find(id);
-        if (it == host.glasses.end()) continue;
-        it->second.boxes.assign(boxes, boxes + count);
-        if (it->second.panel) Reshape(it->second, it->second.dpi / 96.0f);
+    return WithGlass(id, [list = std::vector<lw_box>(boxes, boxes + count)](HWND, Host&, Glass& glass) {
+        glass.boxes = list;
+        if (glass.panel) Reshape(glass, glass.dpi / 96.0f);
         return 1;
-    }
-    return Fail("no such glass on this thread");
+    });
+}
+
+int32_t lw_state(int32_t id) {
+    return WithGlass(id, [](HWND, Host&, Glass& glass) {
+        return glass.panel && Engine::Get().Plain(glass.panel) ? LW_PLAIN : LW_LIVE;
+    });
 }
 
 void lw_detach(int32_t id) {
-    for (auto& [window, host] : t_hosts) {
-        auto it = host.glasses.find(id);
-        if (it == host.glasses.end()) continue;
-        if (it->second.panel) Engine::Get().Destroy(it->second.panel);
-        host.glasses.erase(it);
+    WithGlass(id, [id](HWND window, Host& host, Glass& glass) {
+        if (glass.panel) Engine::Get().Destroy(glass.panel);
+        host.glasses.erase(id);
+        {
+            std::lock_guard<std::mutex> lock(g_windowsLock);
+            g_windows.erase(id);
+        }
         if (host.glasses.empty()) Forget(window);
-        return;
-    }
+        else Sync(window);
+        return 1;
+    });
 }

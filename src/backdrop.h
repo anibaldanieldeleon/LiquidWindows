@@ -24,28 +24,29 @@ struct Backdrop {
     ComPtr<ID3D11ShaderResourceView> view;
 
     bool Holds(const RECT& r) const;
-    // Makes `texture` width x height (BGRA, sampled by the lens). False when the device refuses.
-    bool Fit(ID3D11Device* device, UINT width, UINT height);
+    // Makes `texture` cover `wanted` (BGRA, sampled by the lens), keeping what it already held of it. False when
+    // the device refuses.
+    bool Cover(ID3D11Device* device, ID3D11DeviceContext* context, const RECT& wanted);
 };
 
 // One monitor through Desktop Duplication. Change-driven: Poll only copies when the desktop changed.
 class Duplicator {
 public:
     bool open() const { return dup_ != nullptr; }
-    HMONITOR monitor() const { return monitor_; }
     HRESULT Open(ID3D11Device* device, HMONITOR monitor);
-    // S_OK: `into` holds a new image. S_FALSE: nothing new. Failure: the duplication is gone (closed here).
-    HRESULT Poll(ID3D11Device* device, ID3D11DeviceContext* context, Backdrop& into);
+    const RECT& desktop() const { return desktop_; }  // its place among the screens
+    // S_OK: this screen's part of `into` holds a new image. S_FALSE: nothing new. Failure: the duplication is
+    // gone (closed here).
+    HRESULT Poll(ID3D11DeviceContext* context, Backdrop& into);
     void Close();
 
 private:
     ComPtr<IDXGIOutputDuplication> dup_;
-    HMONITOR monitor_ = nullptr;
     RECT desktop_{};
     bool fresh_ = false;
 };
 
-// Screen rectangles through the magnifier, read on a thread of its own: a read waits for DWM, about a frame,
+// Screen rectangles through the magnifier, in tiles where one read cannot hold them, read on a thread of its own: a read waits for DWM, about a frame,
 // and the engine has to stay free for window moves meanwhile. The reader also makes the GPU texture, so taking
 // a read costs the engine a pointer swap: an upload there made the frame of a mid-drag move late. One read at a time.
 class MagnifierReader {

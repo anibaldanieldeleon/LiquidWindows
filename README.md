@@ -14,7 +14,7 @@ LiquidWindows bends the desktop image along the edges of an app's window. Drag i
 
 There are two ways to use it: an [Electron package](#install-in-electron), and a [plain DLL](#any-other-app) for apps written in C, C++, C#, Python or any language that can call a C function. Both use the same Direct3D 11 and DirectComposition renderer. The glass follows moves, resizing, minimize, restore and close. The default mode keeps the window visible in ordinary screenshots and screen recordings.
 
-**Windows 11 22H2+ · x64 · Direct3D 11 · Node-API 8 · MIT**
+**Windows 11 22H2+ · x64, x86 for the DLL · Direct3D 11 · Node-API 8 · MIT**
 
 ## Try the player
 
@@ -23,7 +23,7 @@ There are two ways to use it: an [Electron package](#install-in-electron), and a
 The clip shows the same player on one Windows 11 desktop. Acrylic follows your Windows settings, so its tint can differ on your machine.
 
 ```sh
-git clone --branch v1.1.1 https://github.com/anibaldanieldeleon/LiquidWindows.git
+git clone --branch v1.2.0 https://github.com/anibaldanieldeleon/LiquidWindows.git
 cd LiquidWindows
 npm ci
 npm run example
@@ -36,7 +36,7 @@ Drag the cover art to move the window. Press **G** to switch between Windows Acr
 In an Electron project, install the tagged release from GitHub.
 
 ```sh
-npm install github:anibaldanieldeleon/LiquidWindows#v1.1.1
+npm install github:anibaldanieldeleon/LiquidWindows#v1.2.0
 ```
 
 The package includes a Windows x64 binary and TypeScript declarations. Use it in the **main process**, after Electron is ready.
@@ -73,23 +73,32 @@ If you package with ASAR, unpack the native `.node` file. A solid page backgroun
 
 ### Electron API
 
-`glass.attach(win, options?)` returns an idempotent cleanup function. Call it to remove the glass early. Closing the window also cleans up. On unsupported platforms, a missing addon or failure to attach to a visible window, it returns `null`. For a hidden window, panel creation waits until the window is shown.
+`glass.attach(win, options?)` returns an idempotent cleanup function. Call it to remove the glass early. Attach again for more pieces in the same window. Closing the window also cleans up. On unsupported platforms, a missing addon or failure to attach to a visible window, it returns `null`. For a hidden window, panel creation waits until the window is shown.
 
 | Option | Default | Effect |
 | --- | ---: | --- |
-| `cornerRadius` | `8` | Corner radius in device-independent pixels. Goes to zero when maximized or fullscreen. |
+| `x`, `y`, `width`, `height` | `0` | The part of the page that gets the glass, in device-independent pixels. A width or height of `0` goes to the page's edge. |
+| `boxes` | `[]` | Up to 64 lenses inside the glass, such as chat bubbles: `{ x, y, width, height, cornerRadius, clip, dimBright }`, counted from the glass's top left. |
+| `cornerRadius` | `8` | Corner radius in device-independent pixels. Goes to zero when glass over the whole window is maximized or fullscreen. |
 | `blur` | `1.7` | Softness of the sampled image. The renderer applies a small minimum blur. |
 | `displacementScale` | `70` | Strength of the bend near the rim. Set to zero to disable refraction. |
 | `saturation` | `1.08` | Color multiplier. Use `1` for neutral color. |
 | `hideFromCapture` | `false` | Requests Windows content protection and enables the alternate capture path. |
 
-`glass.isSupported()` loads the native engine and checks GPU initialization. It cannot predict every window or capture restriction. Attach once per window and keep a legible fallback.
+The cleanup function has two methods. `update(options)` moves, resizes or restyles that piece and keeps what you leave out. `state()` returns `"live"`, `"gone"`, or `"plain"` while Windows gives no picture of the screen and the glass shows a plain tint.
+
+```js
+const sidebar = glass.attach(win, { width: 240, cornerRadius: 0 });
+sidebar.update({ width: 300, boxes: [{ x: 12, y: 12, width: 276, height: 44, cornerRadius: 12 }] });
+```
+
+`glass.isSupported()` loads the native engine and checks GPU initialization. It cannot predict every window or capture restriction. Keep a legible fallback.
 
 ## Any other app
 
-Download [LiquidWindows-1.1.1-any-app.zip](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.1/LiquidWindows-1.1.1-any-app.zip) and put `liquidwindows.dll` next to your program. The same files are in this repository. Then attach the glass to your window's handle (`HWND`). The glass follows the window from there, and closing the window removes it.
+Download [LiquidWindows-1.2.0-any-app.zip](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.2.0/LiquidWindows-1.2.0-any-app.zip) and put `liquidwindows.dll` next to your program. For a 32-bit program, take the one in the `x86` folder. The same files are in this repository. Then attach the glass to your window's handle (`HWND`). The glass follows the window from there, and closing the window removes it.
 
-**C or C++**, with [`liquidwindows.h`](include/liquidwindows.h) and [`liquidwindows.lib`](prebuilds/win32-x64/liquidwindows.lib):
+**C or C++**, with [`liquidwindows.h`](include/liquidwindows.h) and the `liquidwindows.lib` of your kind of program ([64-bit](prebuilds/win32-x64), [32-bit](prebuilds/win32-ia32)):
 
 ```c
 if (!lw_attach(hwnd, NULL)) puts(lw_error());
@@ -120,24 +129,23 @@ The glass sits right behind your window, so the window has to be see-through whe
 
 Other kits should work if they can make a see-through window and give you its handle. These six are the ones that were checked.
 
-The options are the same in every language, and [`liquidwindows.h`](include/liquidwindows.h) describes each one. `x`, `y`, `width` and `height` place the glass behind part of the window, such as a sidebar. Attach again for more pieces. `bend` is the strength of the edge, where `1` is the default.
+The options are the same in every language, and [`liquidwindows.h`](include/liquidwindows.h) describes each one. `x`, `y`, `width` and `height` place the glass behind part of the window, such as a sidebar. Attach again for more pieces. `bend` is the strength of the edge, where `1` is the default. `lw_boxes` puts lenses of their own inside the glass, such as cards or chat bubbles, and `lw_state` says whether the glass is live. In C# they are `SetBoxes` and `State`, in Python `boxes` and `state`.
 
 Know these limits before you ship it:
 
-- It needs a 64-bit process on Windows 11 22H2 or later. There is no ARM64 build yet.
-- Attach only to windows of your own process, on the thread that created them.
-- The glass is a second window that moves with yours. In a drag test at 60 Hz, 5 of 1,079 frames showed the two one step apart. An app that animates its own window can show more.
-- In Tk, clicks on the empty glass go to whatever is behind the window.
-- On a screen larger than your main one, glass over a full-size window refreshes only up to the main screen's size, around the middle.
-- It was checked at 100% display scale.
+- It needs Windows 11 22H2 or later; older versions are not tested. The DLL comes for 64-bit and 32-bit programs. `build-dll.cmd arm64` builds one for ARM64, but it has not run on an ARM machine yet, so it is not included.
+- Attach only to windows of your own process. Any thread may call, as long as the thread that made the window answers its messages.
+- The glass is a second window that moves with yours, so a frame can show the two one step apart. In films of a simulated drag at 60 frames a second that was 5 of 1,075 frames at best, with 1.1.1. Later, when any window move on that PC took 4 to 6 ms, it was 153 of 1,076 with 1.2.0 and 159 with 1.1.1. An app that animates its own window shows more. Boxes keep their place and color while the window moves; what is behind them bends again 150 ms after the last move.
+- With a color key (Tk and WinForms), Windows sends clicks on the empty parts to the window behind. The glass takes them and passes them on to your window. The test does this with sent messages, not with a real mouse.
+- Position and size are tested from 100% to 300% display scale by calculation. No scaled screen was tested, only one at 100%.
 
 ## Screen capture and privacy
 
 The effect reads pixels behind your window. By default the [Windows Magnification API](src/mag_capture.cc) samples a region around the visible panels, with extra space for dragging. The addon excludes the attached windows from this read. It processes pixels locally in memory and has no recording, file upload or network code.
 
-With `hideFromCapture: true` (`hide_from_capture` in the DLL), the wrapper requests content protection for the window. When all visible panels use this mode, [Desktop Duplication](src/backdrop.cc) reads the display of the first visible panel. Keep these panels on one monitor. Avoid mixing capture modes. Windows content protection is best effort. Do not rely on it to secure sensitive data.
+With `hideFromCapture: true` (`hide_from_capture` in the DLL), LiquidWindows requests content protection for the window, and [Desktop Duplication](src/backdrop.cc) reads every display that such glass touches. A display Windows does not let it duplicate is read with the Magnification API instead. Hidden and normal windows can be open at once; the pieces of glass in one window share the setting. Windows content protection is best effort. Do not rely on it to secure sensitive data.
 
-Fast dragging can briefly reuse an earlier sample. Protected content, locked desktops and some remote sessions may appear blank or stale. Use the system backdrop when desktop sampling is inappropriate.
+Fast dragging can briefly reuse an earlier sample. When Windows gives no picture for half a second, as on a locked desktop and in some remote sessions, the glass becomes a plain tint and `state()` says `"plain"`. Protected content of other apps stays blank. Use the system backdrop when desktop sampling is inappropriate.
 
 ## Build and verify
 
@@ -150,9 +158,10 @@ npm run test:windows
 npm run build
 build-dll.cmd
 test\dll.cmd
+python test/bindings.py
 ```
 
-The first test exercises the wrapper with simulated windows. The Windows test opens a temporary Electron window and checks the native renderer. A local Release build takes precedence over the bundled binary. `build-dll.cmd` builds the DLL, and `test\dll.cmd` checks it on real windows.
+The first test exercises the wrapper with simulated windows. The Windows test opens a temporary Electron window and checks the native renderer. A local Release build takes precedence over the bundled binary. `build-dll.cmd` builds the DLL, and `test\dll.cmd` checks it on real windows. Add `ia32` to either for 32-bit. `test/bindings.py` checks the Python and C# files.
 
 See the [lens shader](src/lens.cc), [window tracking](src/follow.cc), [C interface](src/host.cc) and [example](example/main.js). For problems, [open an issue](https://github.com/anibaldanieldeleon/LiquidWindows/issues) with your Windows build, Electron version or UI kit, display scaling and whether the sample reproduces it. Crop private desktop content from any screenshots.
 

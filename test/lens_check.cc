@@ -13,7 +13,7 @@ using namespace lw;
 static ComPtr<ID3D11Device> device;
 static ComPtr<ID3D11DeviceContext> context;
 
-static std::vector<uint8_t> Draw(Lens& lens, const std::vector<uint8_t>& in, UINT W, UINT H, const std::vector<Shape>& boxes, float dpr) {
+static std::vector<uint8_t> Draw(Lens& lens, const std::vector<uint8_t>& in, UINT W, UINT H, const std::vector<Shape>& boxes, float dpr, float bend = 1) {
     D3D11_TEXTURE2D_DESC d{ W, H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
                             D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET };
     D3D11_SUBRESOURCE_DATA data{ in.data(), W * 4 };
@@ -30,7 +30,7 @@ static std::vector<uint8_t> Draw(Lens& lens, const std::vector<uint8_t>& in, UIN
     look.dpr = dpr;
     Scratch scratch;
     const HRESULT hr = lens.Draw(device.Get(), context.Get(), view.Get(), { (LONG)W, (LONG)H }, { 0, 0 }, 1,
-                                 { 0, 0, (LONG)W, (LONG)H }, look, boxes, scratch, target.Get());
+                                 { 0, 0, (LONG)W, (LONG)H }, look, boxes, scratch, target.Get(), bend);
     if (FAILED(hr)) { printf("draw failed %08lx\n", hr); exit(1); }
     d.Usage = D3D11_USAGE_STAGING;
     d.BindFlags = 0;
@@ -87,6 +87,23 @@ int main(int argc, char** argv) {
     check("black stays", middle(0, 0, 0, 1), middle(0, 0, 0, 0), 1);
     check("dark wine stays", middle(70, 30, 45, 1), middle(70, 30, 45, 0), 1);
     check("deep blue stays", middle(20, 30, 200, 1), middle(20, 30, 200, 0), 1);
+    // While the window is dragged a box keeps its color and only stops bending.
+    {
+        const Shape box{ 50, 50, 300, 200, 16, -1e5f, -1e5f, 1e5f, 1e5f, 1 };
+        std::vector<uint8_t> white(W * H * 4, 255), stripes = white;
+        for (size_t i = 0; i < stripes.size(); ++i) if (i % 4 != 3 && i / 4 % W / 20 % 2) stripes[i] = 0;
+        const auto furthest = [&](const std::vector<uint8_t>& in, UINT x0, UINT x1) {  // on the middle row
+            const auto rest = Draw(lens, in, W, H, { box }, 1), drag = Draw(lens, in, W, H, { box }, 1, 0);
+            int most = 0;
+            for (UINT x = x0; x < x1; ++x) most = std::max(most, std::abs(rest[(H / 2 * W + x) * 4] - drag[(H / 2 * W + x) * 4]));
+            return most;
+        };
+        const auto say = [&](const char* what, int got, bool ok) { printf("%s %s: %d\n", ok ? "ok  " : "FAIL", what, got); failures += !ok; };
+        const int color = furthest(white, 0, W), middle = furthest(stripes, 80, 320), edge = furthest(stripes, 50, 70);
+        say("dragged over white, the same color everywhere", color, color <= 1);
+        say("dragged over stripes, the same middle", middle, middle <= 1);
+        say("dragged over stripes, the edge doesn't bend", edge, edge > 20);
+    }
     int last = -1;
     for (int v = 0; v < 256; v += 5) {  // brighter behind is never darker in front
         const int now = middle(v, v, v, 1)[1];

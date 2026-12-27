@@ -6,8 +6,8 @@
  * The glass then follows the window by itself: moves, resizes, minimize, display scale and close.
  * Your window has to be see-through where the glass should show. README.md has the setting for each UI kit.
  *
- * Windows 11 22H2+, 64-bit processes. Call every function on the thread that made the window (your UI
- * thread); it needs a running message loop. MIT license. */
+ * Call it from any thread of your app. The window's own thread needs a running message loop, and it does the
+ * work: a call from another thread waits for it. MIT license. */
 #ifndef LIQUIDWINDOWS_H
 #define LIQUIDWINDOWS_H
 
@@ -59,6 +59,11 @@ typedef struct lw_box {
 /* Replaces every box in one piece of glass; at most 64, and count 0 removes them. Cheap enough for every frame.
  * Returns 0 when the glass is gone or a number is unusable. */
 LW_API int32_t lw_boxes(int32_t glass, const lw_box* boxes, int32_t count);
+
+/* What a piece shows right now. LW_PLAIN: Windows gives no picture of the screen (the desktop is locked, or some
+ * remote sessions), so the glass is a plain tint until it does again. */
+enum { LW_GONE = 0, LW_LIVE = 1, LW_PLAIN = 2 };
+LW_API int32_t lw_state(int32_t glass);
 
 /* Removes one piece. Closing the window removes all of them. */
 LW_API void lw_detach(int32_t glass);

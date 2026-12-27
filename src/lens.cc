@@ -26,7 +26,7 @@ cbuffer Params : register(b0) {
     float2 unused;
 };
 // Boxes that are lenses of their own: per box its rect (x, y, w, h), clip (left, top, right, bottom)
-// and (radius, dimBright, 0, 0). Inside a box its lens replaces the window's, so glass never stacks.
+// and (radius, dimBright, bend, 0). Inside a box its lens replaces the window's, so glass never stacks.
 cbuffer Shapes : register(b1) {
     uint shapeCount;
     float3 shapePad;
@@ -91,9 +91,9 @@ float3 pullDownBright(float3 c, float amount) {
     return c * lerp(1.0, min(grey, low) / max(grey, 0.001), amount);
 }
 
-float3 lensAt(float2 at, float edge, float2 outward, float dimBright) {
+float3 lensAt(float2 at, float edge, float2 outward, float dimBright, float bend) {
     float depthPt = max(-edge, 0.0) / dpr;
-    float2 from = at - outward * bendPt(depthPt) * strength * dpr;
+    float2 from = at - outward * bendPt(depthPt) * strength * bend * dpr;
     float3 c = input.SampleLevel(edge_, (origin + from) * invInput, 0).rgb;
     float grey = dot(c, float3(0.2126, 0.7152, 0.0722));
     c = pullDownBright(lerp(grey.xxx, c, saturation), dimBright);
@@ -106,7 +106,7 @@ float4 glass(float4 at : SV_Position) : SV_Target {
     float edge;
     float2 outward;
     edgeOf(at.xy, size * 0.5, size * 0.5, radius, 2.0, edge, outward);
-    float3 c = lensAt(at.xy, edge, outward, 0.0);
+    float3 c = lensAt(at.xy, edge, outward, 0.0, 1.0);
     for (uint i = 0; i < shapeCount; ++i) {
         float4 box = shapes[i * 3];
         float4 clip = shapes[i * 3 + 1];
@@ -117,7 +117,7 @@ float4 glass(float4 at : SV_Position) : SV_Target {
         float2 o;
         edgeOf(at.xy, centre, half, min(shapes[i * 3 + 2].x, min(half.x, half.y)), 2.2974, e, o);
         float k = saturate(0.5 - e);
-        if (k > 0.0) c = lerp(c, lensAt(at.xy, e, o, shapes[i * 3 + 2].y), k);
+        if (k > 0.0) c = lerp(c, lensAt(at.xy, e, o, shapes[i * 3 + 2].y, shapes[i * 3 + 2].z), k);
     }
     float inside = saturate(0.5 - edge);
     return float4(saturate(c) * inside, inside);
@@ -241,7 +241,7 @@ void Lens::Pass(ID3D11DeviceContext* context, ID3D11PixelShader* shader, ID3D11S
 HRESULT Lens::Draw(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11ShaderResourceView* backdrop,
                    SIZE backdropSize, POINT backdropOrigin, uint64_t backdropVersion, const RECT& panel,
                    const Look& look, const std::vector<Shape>& shapes, Scratch& scratch,
-                   ID3D11RenderTargetView* target) {
+                   ID3D11RenderTargetView* target, float boxBend) {
     const LONG width = panel.right - panel.left;
     const LONG height = panel.bottom - panel.top;
     if (width <= 0 || height <= 0 || backdropSize.cx <= 0 || backdropSize.cy <= 0) return E_INVALIDARG;
@@ -304,7 +304,7 @@ HRESULT Lens::Draw(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Sha
             const Shape& b = shapes[i];
             const float rows[3][4] = { { b.x, b.y, b.width, b.height },
                                        { b.clipLeft, b.clipTop, b.clipRight, b.clipBottom },
-                                       { b.radius, b.dimBright, 0, 0 } };
+                                       { b.radius, b.dimBright, boxBend, 0 } };
             memcpy(out->boxes[i * 3], rows, sizeof(rows));
         }
         context->Unmap(shapes_.Get(), 0);

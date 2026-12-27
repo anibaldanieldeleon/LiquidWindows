@@ -1,6 +1,6 @@
 """Tk with glass: -transparentcolor turns one color into a hole, and the glass shows through it.
 
-Clicks on the empty glass go to whatever is behind the window; Tk has no nearly clear color to stop that.
+Tk lets clicks on that color through; the glass catches them and hands them back to the window.
 """
 import sys
 import tkinter as tk

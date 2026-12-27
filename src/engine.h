@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -62,6 +63,8 @@ public:
     void Place(int id, const RECT& bounds);
     void Restyle(int id, const Look& look);  // the panel keeps the dpr it was made with
     void Reshape(int id, std::vector<Shape> shapes);
+    // Any thread. True while this panel is a plain tint, because Windows gives no picture of the screen.
+    bool Plain(int id);
 
     // The anchor's own thread, from inside WM_WINDOWPOSCHANGING: draw its glass `delta` pixels further on
     // and wait for it, at most three quarters of a frame.
@@ -82,9 +85,11 @@ private:
         bool shown = false;
         bool dirty = true;
         bool stale = false;  // drawn from an older screen read; redrawn by the next move, or a frame later
-        bool boxesOn = false;  // the last draw included the composer and bubble lenses
+        bool boxesBend = false;  // the last draw bent what is behind the boxes
         bool inTree = false;
         bool held = false;  // drawn, not presented yet
+        bool unshared = false;  // hidden from capture, on a screen that cannot be duplicated: the magnifier reads it
+        const void* drawnFrom = nullptr;  // the picture under the last draw
         POINT offset{ LONG_MIN, LONG_MIN };  // inside the anchor's client area, as last committed
         ComPtr<IDCompositionVisual> visual;
         ComPtr<IDXGISwapChain1> chain;
@@ -96,7 +101,19 @@ private:
         ComPtr<IDCompositionTarget> target;
         ComPtr<IDCompositionVisual> root;
     };
-    enum class Source { None, Magnifier, Duplication };
+    // What one way of reading the screen has got so far.
+    struct Picture {
+        Backdrop backdrop;
+        uint64_t version = 0;
+        bool open = false;       // the source is running
+        int64_t askedUs = 0;     // when it was first asked since its last good answer; 0 = answered
+        int64_t changeUs = 0;    // the last answer that differed
+        int64_t nextUs = 0;      // when to read again
+    };
+    struct Copier {  // one screen through duplication
+        Duplicator screen;
+        int64_t retryUs = 0;
+    };
     using Job = std::function<void()>;
 
     void Post(Job job);
@@ -112,11 +129,14 @@ private:
     HRESULT Embed(Panel& panel);
     void Position(Panel& panel);
     void Attach(Panel& panel, bool attach);
-    void Render(Panel& panel, bool boxes, bool hold);
+    void Render(Panel& panel, const Picture& picture, bool still, bool boxesBend, bool hold);
     void Tick(int64_t now, bool premove = false, bool hold = false);
     void GrabMagnifier(int64_t now, bool premove);
     void TakeRead(int64_t now);
-    void PollDuplication(int64_t now);
+    void CopyScreens(int64_t now);
+    bool Magnified(const Panel& panel) const { return panel.capturable || panel.unshared; }
+    const Picture& PictureFor(const Panel& panel, int64_t now);
+    void Release(Picture& picture);
     RECT Around(LONG pad) const;
     Panel* Find(int id);
     void Count();
@@ -130,6 +150,7 @@ private:
     HANDLE timer_ = nullptr;
     std::mutex jobsLock_;
     std::vector<Job> jobs_;
+    std::set<int> plainIds_;  // under jobsLock_ too
     int nextId_ = 1;
 
     ComPtr<ID3D11Device> device_;
@@ -144,17 +165,15 @@ private:
     std::map<int, Panel> panels_;
     std::map<HWND, Anchor> anchors_;
 
-    Source source_ = Source::None;
-    Backdrop backdrop_;
-    uint64_t backdropVersion_ = 1;
+    // Panels that capturers may see read the screen through the magnifier, hidden ones through duplication. Both
+    // run side by side when an app has both kinds.
+    Picture magnified_, copied_, plain_;
+    uint64_t versions_ = 0;  // shared, so no two pictures ever carry the same number
     MagnifierReader reader_;
-    Duplicator duplicator_;
-    int64_t nextGrabUs_ = 0;
-    int64_t lastChangeUs_ = 0;
+    std::map<HMONITOR, Copier> copiers_;
     int64_t lastMoveUs_ = -1000000000;
     int64_t lastShownUs_ = 0;
     int64_t periodCheckedUs_ = -1000000000;
-    int64_t retryDuplicationUs_ = 0;
 };
 
 }  // namespace lw

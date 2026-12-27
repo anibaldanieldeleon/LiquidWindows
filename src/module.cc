@@ -1,6 +1,6 @@
 // JavaScript surface (index.js wraps it in attach()):
 //   isSupported() createPanel(config) destroyPanel(id) showPanel(id, fadeMs) hidePanel(id, fadeMs)
-//   setPanelBounds(id, rect) setPanelParams(id, params) setPanelShapes(id, numbers) _stats() shutdown()
+//   setPanelBounds(id, rect) setPanelParams(id, params) setPanelShapes(id, numbers) isPlain(id) _stats() shutdown()
 // Rectangles are physical screen pixels. Fades are instant: fadeMs is accepted and ignored.
 #include <napi.h>
 
@@ -167,6 +167,12 @@ Napi::Value SetPanelShapes(const Napi::CallbackInfo& info) {
     return info.Env().Undefined();
 }
 
+Napi::Value IsPlain(const Napi::CallbackInfo& info) {
+    int id;
+    if (!ReadId(info, &id)) return Fail(info.Env(), "isPlain needs a panel id");
+    return Napi::Boolean::New(info.Env(), Engine::Get().Plain(id));
+}
+
 Napi::Value Stats(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
     const lw::Counters& c = Engine::Get().counters();
@@ -206,6 +212,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     exports.Set("setPanelBounds", Napi::Function::New(env, SetPanelBounds));
     exports.Set("setPanelParams", Napi::Function::New(env, SetPanelParams));
     exports.Set("setPanelShapes", Napi::Function::New(env, SetPanelShapes));
+    exports.Set("isPlain", Napi::Function::New(env, IsPlain));
     exports.Set("_stats", Napi::Function::New(env, Stats));
     exports.Set("shutdown", Napi::Function::New(env, Shutdown));
     return exports;

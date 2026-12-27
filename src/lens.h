@@ -50,11 +50,12 @@ public:
     static LONG Reach(const Look& look);
     // Draws the glass for a panel at `panel` (screen pixels) into `target` (panel-sized), reading `backdrop`,
     // whose top-left texel is screen point `backdropOrigin`. Skips blur passes when `downView` already holds
-    // the blurred backdrop for this `(backdropVersion, backdrop, bounds, blurPx)`.
+    // the blurred backdrop for this `(backdropVersion, backdrop, bounds, blurPx)`. `boxBend` 0 keeps the boxes and
+    // their color but shows what is behind them straight.
     HRESULT Draw(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11ShaderResourceView* backdrop,
                  SIZE backdropSize, POINT backdropOrigin, uint64_t backdropVersion, const RECT& panel,
                  const Look& look, const std::vector<Shape>& shapes, Scratch& scratch,
-                 ID3D11RenderTargetView* target);
+                 ID3D11RenderTargetView* target, float boxBend = 1);
 
 private:
     HRESULT FitScratch(ID3D11Device* device, Scratch& scratch, UINT width, UINT height);

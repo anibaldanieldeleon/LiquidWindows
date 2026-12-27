@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "clock.h"
+#include "layout.h"
 
 namespace lw {
 namespace {
@@ -14,11 +15,13 @@ constexpr LONG kMarginPx = 48;               // extra screen read around the sti
 // two (measured: 18% of fast-drag frames with reads every 24 px, 9% with every 150 px), so drags read wide.
 constexpr LONG kDragMarginPx = 300;
 constexpr LONG kAheadPx = 32;  // during a drag, read again once the glass is this close to the edge of what was read
-constexpr int64_t kMoveHoldUs = 150000;      // a window moved this recently is still being dragged
+constexpr int64_t kMoveHoldUs = 150000;      // a window moved this recently is still being dragged; its boxes don't bend
 constexpr int64_t kSettleUs = 1000000;       // the screen behind unchanged this long: slow the reads down
 constexpr int64_t kMagnifierIdleUs = 66667;  // magnifier reads while nothing changes (15 per second)
 constexpr int64_t kReleaseUs = 3000000;      // no glass shown this long: let go of the capture
 constexpr int64_t kRetryUs = 250000;
+constexpr int64_t kCannotUs = 5000000;       // a screen that cannot be duplicated at all is asked again this rarely
+constexpr int64_t kBlindUs = 500000;         // asked this long for a read and got none (locked, for one): plain tint
 constexpr int64_t kPremoveCapUs = 5000;
 // Magnifier reads land this far into the frame after a vblank. Measured on a test machine (still-window test, 3 rounds,
 // 60 Hz): 9 ms of 16.7 cut the median lag from 41.5 ms (unaligned) to 31 ms.
@@ -52,6 +55,18 @@ std::shared_ptr<void> NewEvent() {
 RECT VirtualScreen() {
     const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
     return { x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+}
+
+SIZE MainScreen() {
+    return { GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+}
+
+// The colors Windows' own Mica falls back to, by the user's light or dark setting for apps.
+uint32_t PlainColor() {
+    DWORD light = 1, size = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
+                 RRF_RT_REG_DWORD, nullptr, &light, &size);
+    return light ? 0xFFF3F3F3 : 0xFF202020;
 }
 
 }  // namespace
@@ -162,6 +177,10 @@ void Engine::Destroy(int id) {
         auto it = panels_.find(id);
         if (it == panels_.end()) return;
         if (it->second.shown) --shown_;
+        {
+            std::lock_guard<std::mutex> lock(jobsLock_);
+            plainIds_.erase(id);
+        }
         Attach(it->second, false);
         const HWND anchor = it->second.anchor;
         panels_.erase(it);
@@ -204,10 +223,8 @@ void Engine::Place(int id, const RECT& bounds) {
                              bounds.bottom - bounds.top != panel->bounds.bottom - panel->bounds.top;
         if (!resized) lastMoveUs_ = NowUs();
         panel->bounds = bounds;
-        panel->dirty = true;
-        if (!panel->shown || FAILED(Embed(*panel))) return;
-        Tick(NowUs());
-        Position(*panel);
+        panel->dirty = true;  // drawn after the last job, once: an app may place its glass a thousand times a second
+        if (panel->shown) Position(*panel);  // shows with the picture, at the round's Commit
     });
 }
 
@@ -247,6 +264,11 @@ void Engine::Reshape(int id, std::vector<Shape> shapes) {
         panel->shapes = std::move(shapes);
         panel->dirty = true;
     });
+}
+
+bool Engine::Plain(int id) {
+    std::lock_guard<std::mutex> lock(jobsLock_);
+    return plainIds_.count(id) != 0;
 }
 
 void Engine::BeforeMove(HWND anchor, POINT delta, bool hold) {
@@ -336,13 +358,22 @@ void Engine::Run(HANDLE ready, HRESULT* startResult) {
 int64_t Engine::NextWakeUs() const {
     if (lost_) return retryGpuUs_;
     if (shown_ > 0) {
-        int64_t wake = source_ == Source::Magnifier && reader_.busy() ? INT64_MAX : nextGrabUs_;  // the read wakes us
+        int64_t wake = INT64_MAX;
         for (const auto& [id, panel] : panels_) {
-            if (panel.shown && panel.stale) wake = std::min(wake, lastMoveUs_ + counters_.periodUs.load());
+            if (!panel.shown) continue;
+            // A read that is out wakes us when it is done, or it never comes and the glass goes plain.
+            const bool magnified = Magnified(panel);
+            if (magnified && magnified_.open && reader_.busy()) {
+                if (panel.drawnFrom != &plain_) wake = std::min(wake, magnified_.askedUs + kBlindUs);
+            } else {
+                wake = std::min(wake, magnified ? magnified_.nextUs : copied_.nextUs);
+            }
+            if (panel.stale) wake = std::min(wake, lastMoveUs_ + counters_.periodUs.load());
+            if (!panel.boxesBend) wake = std::min(wake, lastMoveUs_ + kMoveHoldUs);
         }
         return wake;
     }
-    if (source_ != Source::None) return lastShownUs_ + kReleaseUs;
+    if (magnified_.open || copied_.open) return lastShownUs_ + kReleaseUs;
     return INT64_MAX;
 }
 
@@ -375,11 +406,9 @@ void Engine::DropGpu() {
         panel.dirty = true;
     }
     anchors_.clear();
-    backdrop_ = Backdrop{};
-    ++backdropVersion_;
-    reader_.Close();
-    duplicator_.Close();
-    source_ = Source::None;
+    Release(magnified_);
+    Release(copied_);
+    Release(plain_);
     lens_ = Lens{};
     dcomp_.Reset();
     factory_.Reset();
@@ -399,7 +428,6 @@ void Engine::Recover(int64_t now) {
         return;
     }
     lost_ = false;
-    nextGrabUs_ = 0;
     for (auto& [id, panel] : panels_) {
         if (!panel.shown || FAILED(Embed(panel))) continue;
         Position(panel);
@@ -500,32 +528,56 @@ void Engine::Attach(Panel& panel, bool attach) {
     Count();
 }
 
-void Engine::Render(Panel& panel, bool boxes, bool hold) {
-    if (!panel.target || !backdrop_.view) {
+void Engine::Release(Picture& picture) {
+    if (&picture == &magnified_) reader_.Close();
+    if (&picture == &copied_) copiers_.clear();
+    picture = Picture{};
+}
+
+// What this panel shows: its source's latest picture, or a plain tint once that source gives none. A locked
+// desktop and some remote sessions do that, and an old picture there would be a lie. Duplication never gets
+// here: a screen it cannot copy goes to the magnifier.
+const Engine::Picture& Engine::PictureFor(const Panel& panel, int64_t now) {
+    const Picture& picture = Magnified(panel) ? magnified_ : copied_;
+    if (!picture.askedUs || now - picture.askedUs < kBlindUs) return picture;
+    if (!plain_.backdrop.view) {
+        const uint32_t color = PlainColor();
+        const D3D11_TEXTURE2D_DESC desc{ 1, 1, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE,
+                                         D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+        const D3D11_SUBRESOURCE_DATA pixel{ &color, 4, 0 };
+        if (FAILED(device_->CreateTexture2D(&desc, &pixel, &plain_.backdrop.texture)) ||
+            FAILED(device_->CreateShaderResourceView(plain_.backdrop.texture.Get(), nullptr, &plain_.backdrop.view)))
+            return picture;
+        plain_.version = ++versions_;
+    }
+    return plain_;
+}
+
+void Engine::Render(Panel& panel, const Picture& picture, bool still, bool boxesBend, bool hold) {
+    panel.boxesBend = boxesBend;
+    const Backdrop& backdrop = picture.backdrop;
+    if (!panel.target || !backdrop.view) {
         panel.stale = false;  // nothing to draw yet; a stale flag here would keep the loop waking
         return;
     }
     D3D11_TEXTURE2D_DESC desc{};
-    backdrop_.texture->GetDesc(&desc);
+    backdrop.texture->GetDesc(&desc);
     const SIZE size{ static_cast<LONG>(desc.Width), static_cast<LONG>(desc.Height) };
-    const POINT origin{ backdrop_.area.left, backdrop_.area.top };
-    // A drag redraws from the last screen read, shifted to where the window is about to be. Box lenses
-    // would sit that shift away from the bubbles. The window edge stays; the boxes come back when it stops.
-    const std::vector<Shape> none;
-    HRESULT hr = lens_.Draw(device_.Get(), context_.Get(), backdrop_.view.Get(), size, origin, backdropVersion_,
-                            panel.bounds, panel.look, boxes ? panel.shapes : none, panel.scratch, panel.target.Get());
+    const POINT origin{ backdrop.area.left, backdrop.area.top };
+    // A drag redraws from the last screen read, shifted to where the window is about to be. Bent, that smears in the
+    // boxes, so they bend again once the window has stopped. Their color stays: over a bright window a box without it
+    // turns pale, and a drag moves the window in fits, so it would flicker.
+    HRESULT hr = lens_.Draw(device_.Get(), context_.Get(), backdrop.view.Get(), size, origin, picture.version,
+                            panel.bounds, panel.look, panel.shapes, panel.scratch, panel.target.Get(), boxesBend ? 1.0f : 0.0f);
     if (SUCCEEDED(hr) && !hold) hr = panel.chain->Present(0, 0);
     panel.held = hold;
     if (DeviceGone(hr)) {
         lost_ = true;
         return;
     }
-    panel.boxesOn = boxes;
-    if (boxes) panel.dirty = panel.stale = false;
-    else {
-        panel.dirty = false;
-        panel.stale = true;
-    }
+    panel.dirty = false;
+    panel.stale = !still;
+    panel.drawnFrom = &picture;
     ++counters_.renders;
 }
 
@@ -533,23 +585,20 @@ void Engine::Render(Panel& panel, bool boxes, bool hold) {
 // shown panel whose picture is out of date.
 void Engine::Tick(int64_t now, bool premove, bool hold) {
     if (lost_) return;
-    if (source_ == Source::Magnifier) TakeRead(now);
+    TakeRead(now);
     const Panel* first = nullptr;
-    bool wantMagnifier = false;
+    bool magnify = false, copy = false;
     for (const auto& [id, panel] : panels_) {
         if (!panel.shown) continue;
         if (!first) first = &panel;
-        wantMagnifier = wantMagnifier || panel.capturable;
+        (panel.capturable ? magnify : copy) = true;
     }
     if (!first) {
-        if (source_ != Source::None && now - lastShownUs_ >= kReleaseUs) {
-            reader_.Close();
-            duplicator_.Close();
-            backdrop_ = Backdrop{};
-            ++backdropVersion_;
-            source_ = Source::None;
+        if ((magnified_.open || copied_.open) && now - lastShownUs_ >= kReleaseUs) {
+            Release(magnified_);
+            Release(copied_);
+            Release(plain_);  // so a change of theme shows the next time
         }
-        nextGrabUs_ = 0;
         return;
     }
     lastShownUs_ = now;
@@ -557,22 +606,32 @@ void Engine::Tick(int64_t now, bool premove, bool hold) {
         counters_.periodUs = FrameUsFor(MonitorFromRect(&first->bounds, MONITOR_DEFAULTTONEAREST));
         periodCheckedUs_ = now;
     }
-    const bool dragging = premove || now - lastMoveUs_ < counters_.periodUs;
+    if (copy && !premove && now >= copied_.nextUs) CopyScreens(now);
+    for (const auto& [id, panel] : panels_) magnify = magnify || (panel.shown && panel.unshared);
+    const bool still = !premove && now - lastMoveUs_ >= counters_.periodUs;
+    const bool boxesBend = !premove && now - lastMoveUs_ >= kMoveHoldUs;
     auto renderPanels = [&] {
         for (auto& [id, panel] : panels_) {
-            if (!panel.shown) continue;
-            const bool boxes = !dragging;
-            if (panel.dirty || panel.boxesOn != boxes || (panel.stale && boxes)) Render(panel, boxes, hold);
+            if (!panel.shown || lost_) continue;
+            if (panel.dirty && FAILED(Embed(panel))) {  // its size may be new
+                panel.stale = false;  // nothing to draw on: without these the loop would keep waking
+                panel.boxesBend = true;
+                continue;
+            }
+            const Picture& picture = PictureFor(panel, now);
+            const bool plain = &picture == &plain_;
+            if (plain != (panel.drawnFrom == &plain_)) {
+                panel.dirty = true;
+                std::lock_guard<std::mutex> lock(jobsLock_);
+                if (plain) plainIds_.insert(id);
+                else plainIds_.erase(id);
+            }
+            if (panel.dirty || panel.boxesBend != boxesBend || (panel.stale && still)) Render(panel, picture, still, boxesBend, hold);
         }
     };
-    if (wantMagnifier) {
-        if (!premove) renderPanels();
-        GrabMagnifier(now, premove);
-        if (premove && !lost_) renderPanels();
-    } else {
-        if (!premove && now >= nextGrabUs_) PollDuplication(now);
-        if (!lost_) renderPanels();
-    }
+    if (!premove) renderPanels();
+    if (magnify) GrabMagnifier(now, premove);
+    if (premove) renderPanels();
 }
 
 // Asks for a magnifier read when the glass needs one. A premove never waits for it: it draws from what was
@@ -581,24 +640,21 @@ void Engine::GrabMagnifier(int64_t now, bool premove) {
     const bool moving = now - lastMoveUs_ < kMoveHoldUs;
     const LONG margin = moving ? kDragMarginPx : kMarginPx;
     const RECT needed = Around(moving && !premove ? kAheadPx : 0);
+    const int64_t period = counters_.periodUs;
     if (IsRectEmpty(&needed)) {
-        nextGrabUs_ = now + counters_.periodUs;
+        magnified_.nextUs = now + period;
         return;
     }
-    const bool covered = source_ == Source::Magnifier && backdrop_.Holds(needed);
+    const bool covered = magnified_.open && magnified_.backdrop.Holds(needed);
     // No timed reads mid-drag: what changed behind the glass meanwhile is read when the drag stops.
-    const bool due = !premove && !moving && now >= nextGrabUs_;
+    const bool due = !premove && !moving && now >= magnified_.nextUs;
     if (covered && !due) {
-        if (now >= nextGrabUs_) nextGrabUs_ = now + counters_.periodUs;
+        if (now >= magnified_.nextUs) magnified_.nextUs = now + period;
         return;
     }
     if (reader_.busy()) return;
-    if (source_ != Source::Magnifier) {
-        duplicator_.Close();
-        backdrop_.area = {};
-        ++backdropVersion_;
-        source_ = Source::Magnifier;
-    }
+    magnified_.open = true;
+    if (!magnified_.askedUs) magnified_.askedUs = now;
     std::vector<HWND> leaveOut;  // the windows the glass sits in: the glass must not see itself
     for (const auto& [hwnd, anchor] : anchors_) leaveOut.push_back(hwnd);
     for (const auto& [id, panel] : panels_) {
@@ -610,70 +666,87 @@ void Engine::GrabMagnifier(int64_t now, bool premove) {
     const RECT drag = Around(kDragMarginPx);  // at rest, have the drag's wider read ready so a drag never makes one
     const SIZE warm = moving ? SIZE{} : SIZE{ drag.right - drag.left, drag.bottom - drag.top };
     reader_.Request(Around(margin), leaveOut, wake_, device_.Get(), warm);
-    const int64_t period = counters_.periodUs;
-    nextGrabUs_ = now + (now - lastChangeUs_ >= kSettleUs ? kMagnifierIdleUs : period);
+    magnified_.nextUs = now + (now - magnified_.changeUs >= kSettleUs ? kMagnifierIdleUs : period);
     const int64_t phase = static_cast<int64_t>(period * kReadPhase);
-    if (const int64_t at = NextVblankPhaseUs(nextGrabUs_ - period / 2, phase)) nextGrabUs_ = at;
+    if (const int64_t at = NextVblankPhaseUs(magnified_.nextUs - period / 2, phase)) magnified_.nextUs = at;
 }
 
 void Engine::TakeRead(int64_t now) {
-    switch (reader_.Take(backdrop_)) {
+    if (!magnified_.open) return;
+    switch (reader_.Take(magnified_.backdrop)) {
         case MagnifierReader::Result::Changed:
-            ++backdropVersion_;
-            lastChangeUs_ = now;
-            for (auto& [id, panel] : panels_) panel.stale = true;
+            magnified_.version = ++versions_;
+            magnified_.changeUs = now;
+            for (auto& [id, panel] : panels_) panel.stale = panel.stale || Magnified(panel);
             break;
         case MagnifierReader::Result::Unchanged:
             ++counters_.magUnchanged;
             break;
         default:
-            break;
+            return;
     }
+    magnified_.askedUs = 0;
 }
 
-// shortcut: one monitor (the first shown panel's) is duplicated; glass on a second monitor samples the edge
-// of the first. Duplicate per monitor for glass that spans screens.
-void Engine::PollDuplication(int64_t now) {
-    HMONITOR monitor = nullptr;
+// Copies every screen that hidden glass touches into one picture. A screen Windows does not let us duplicate
+// (turned, on another graphics card, or locked) leaves its glass to the magnifier.
+void Engine::CopyScreens(int64_t now) {
+    copied_.open = true;
+    std::set<HMONITOR> needed;
+    const auto screens = [](const Panel& panel) {
+        std::set<HMONITOR> found;
+        EnumDisplayMonitors(nullptr, &panel.bounds, [](HMONITOR monitor, HDC, RECT*, LPARAM to) -> BOOL {
+            reinterpret_cast<std::set<HMONITOR>*>(to)->insert(monitor);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&found));
+        return found;
+    };
     for (const auto& [id, panel] : panels_) {
-        if (panel.shown) {
-            monitor = MonitorFromRect(&panel.bounds, MONITOR_DEFAULTTONEAREST);
-            break;
-        }
+        if (panel.shown && !panel.capturable) needed.merge(screens(panel));
     }
-    if (source_ != Source::Duplication || !duplicator_.open() || duplicator_.monitor() != monitor) {
-        if (now < retryDuplicationUs_) {
-            nextGrabUs_ = retryDuplicationUs_;
-            return;
+    for (auto it = copiers_.begin(); it != copiers_.end();) it = needed.count(it->first) ? std::next(it) : copiers_.erase(it);
+    RECT all{};
+    for (HMONITOR monitor : needed) {
+        Copier& copier = copiers_[monitor];
+        if (!copier.screen.open() && now >= copier.retryUs) {
+            const HRESULT hr = copier.screen.Open(device_.Get(), monitor);
+            const bool never = hr == DXGI_ERROR_UNSUPPORTED || hr == DXGI_ERROR_NOT_FOUND;
+            if (FAILED(hr)) copier.retryUs = now + (never ? kCannotUs : kRetryUs);
         }
-        reader_.Close();
-        backdrop_ = Backdrop{};  // a magnifier texture is immutable: duplication copies into a texture of its own
-        ++backdropVersion_;
-        source_ = Source::Duplication;
-        if (FAILED(duplicator_.Open(device_.Get(), monitor))) {
-            retryDuplicationUs_ = now + kRetryUs;
-            nextGrabUs_ = retryDuplicationUs_;
-            return;
-        }
+        if (copier.screen.open()) UnionRect(&all, &all, &copier.screen.desktop());
     }
-    const HRESULT hr = duplicator_.Poll(device_.Get(), context_.Get(), backdrop_);
-    if (hr == S_OK) {
-        ++backdropVersion_;
+    if (!IsRectEmpty(&all) && !EqualRect(&all, &copied_.backdrop.area)) {
+        copied_.backdrop.Cover(device_.Get(), context_.Get(), all);
+        copied_.version = ++versions_;
+    }
+    bool changed = false;
+    for (auto& [monitor, copier] : copiers_) {
+        if (!copier.screen.open()) continue;
+        const HRESULT hr = copier.screen.Poll(context_.Get(), copied_.backdrop);
+        if (DeviceGone(hr)) lost_ = true;
+        changed = changed || hr == S_OK;
+    }
+    if (changed) {
+        copied_.version = ++versions_;
         ++counters_.ddaFrames;
-        lastChangeUs_ = now;
-        for (auto& [id, panel] : panels_) panel.stale = true;
-    } else if (DeviceGone(hr)) {
-        lost_ = true;
+        copied_.changeUs = now;
+    }
+    for (auto& [id, panel] : panels_) {
+        if (!panel.shown || panel.capturable) continue;
+        const std::set<HMONITOR> on = screens(panel);
+        const bool unshared = std::any_of(on.begin(), on.end(), [&](HMONITOR monitor) { return !copiers_[monitor].screen.open(); });
+        panel.stale = panel.stale || changed || unshared != panel.unshared;
+        panel.unshared = unshared;
     }
     const int64_t period = counters_.periodUs;
-    nextGrabUs_ = now + (now - lastChangeUs_ >= kSettleUs ? 2 * period : std::max<int64_t>(period / 2, 4000));
+    copied_.nextUs = now + (now - copied_.changeUs >= kSettleUs ? 2 * period : std::max<int64_t>(period / 2, 4000));
 }
 
-// The screen the shown, capturable glass needs: its bounds plus the blur's reach plus `pad`.
+// The screen the magnified glass needs: its bounds plus the blur's reach plus `pad`.
 RECT Engine::Around(LONG pad) const {
     RECT all{}, glass{};
     for (const auto& [id, panel] : panels_) {
-        if (!panel.shown || !panel.capturable) continue;
+        if (!panel.shown || !Magnified(panel)) continue;
         RECT r = panel.bounds;
         UnionRect(&glass, &glass, &r);
         const LONG grow = Lens::Reach(panel.look) + pad;
@@ -682,13 +755,8 @@ RECT Engine::Around(LONG pad) const {
     }
     const RECT screen = VirtualScreen();
     IntersectRect(&all, &all, &screen);
-    // Magnification.dll reads past its buffer, and takes the process with it, when asked for more than the primary
-    // screen's size. The most it may read stays centered on the glass, so every `pad` is cut at the same place.
-    const LONG w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
-    const LONG x = (glass.left + glass.right - w) / 2, y = (glass.top + glass.bottom - h) / 2;
-    const RECT most{ x, y, x + w, y + h };
-    IntersectRect(&all, &all, &most);
-    return all;
+    IntersectRect(&glass, &glass, &screen);
+    return WorthReading(all, glass, MainScreen());  // every `pad` is cut at the same place
 }
 
 Engine::Panel* Engine::Find(int id) {
