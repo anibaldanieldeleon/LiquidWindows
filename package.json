@@ -1,7 +1,7 @@
 {
   "name": "liquidwindows",
   "version": "1.2.0",
-  "description": "Live desktop refraction for Electron windows on Windows 11, rendered with Direct3D 11 and DirectComposition.",
+  "description": "Live desktop refraction for Electron windows on Windows 10 and Windows 11, rendered with Direct3D 11 and DirectComposition.",
   "main": "index.js",
   "types": "index.d.ts",
   "files": [

@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "layout.h"
+#include "os_compat.h"
 
 namespace lw {
 
@@ -160,7 +161,7 @@ void MagnifierReader::Close() {
 }
 
 void MagnifierReader::Run() {
-    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // real pixels in any app
+    SetThreadRealPixels();  // real pixels in any app (no-op before Windows 10 1703)
     for (;;) {
         MsgWaitForMultipleObjectsEx(1, &request_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         MSG msg;

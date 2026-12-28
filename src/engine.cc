@@ -6,6 +6,7 @@
 
 #include "clock.h"
 #include "layout.h"
+#include "os_compat.h"
 
 namespace lw {
 namespace {
@@ -312,7 +313,7 @@ void Engine::ShowHeld(HWND anchor) {
 // ---- The engine thread ----
 
 void Engine::Run(HANDLE ready, HRESULT* startResult) {
-    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // real pixels in any app
+    SetThreadRealPixels();  // real pixels in any app (no-op before Windows 10 1703)
     HRESULT hr = InitGpu();
     *startResult = hr;
     if (FAILED(hr)) running_ = false;

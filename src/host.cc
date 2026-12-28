@@ -19,6 +19,7 @@
 
 #include "engine.h"
 #include "layout.h"
+#include "os_compat.h"
 #define LW_BUILD
 #include "../include/liquidwindows.h"
 
@@ -63,11 +64,7 @@ int Fail(std::string why) {
     return 0;
 }
 
-// Real screen pixels, whatever DPI mode the app runs in: the engine reads and draws in those.
-struct RealPixels {
-    DPI_AWARENESS_CONTEXT before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    ~RealPixels() { if (before) SetThreadDpiAwarenessContext(before); }
-};
+using lw::RealPixels;
 
 Host* Find(HWND window) {
     auto it = t_hosts.find(window);
@@ -116,12 +113,15 @@ bool SameLook(const lw::Look& a, const lw::Look& b) {
 }
 
 // Mica or Acrylic in the app's own window would cover glass behind it. Checked again at every change, because
-// tools like Mica For Everyone put it on any window, some time after it opens.
-DWM_SYSTEMBACKDROP_TYPE Backdrop(HWND window, DWM_SYSTEMBACKDROP_TYPE wanted) {
+// tools like Mica For Everyone put it on any window, some time after it opens. Only exists on Windows 11 22H2+;
+// returns false when the attribute is unsupported so callers skip restoring it on older Windows builds.
+bool SetBackdrop(HWND window, DWM_SYSTEMBACKDROP_TYPE wanted, DWM_SYSTEMBACKDROP_TYPE* previous = nullptr) {
+    if (lw::OsBuildNumber() > 0 && lw::OsBuildNumber() < 22621) return false;
     DWM_SYSTEMBACKDROP_TYPE now = DWMSBT_AUTO;
-    DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now));
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now)))) return false;
+    if (previous) *previous = now;
     if (now != wanted) DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &wanted, sizeof(wanted));
-    return now;
+    return true;
 }
 
 // A window that is see-through by a color key (Tk, WinForms) lets clicks on those pixels through to whatever is
@@ -175,12 +175,12 @@ bool Sync(HWND window) {
     if (!Drawn(window, &client)) return false;
     const bool visible = Visible(window) && !IsRectEmpty(&client);
     if (host->behind) {
-        Backdrop(window, DWMSBT_NONE);
+        SetBackdrop(window, DWMSBT_NONE);
         PlaceBehind(window, host->behind, client, visible);
         if (!host->watched && DrawnWhole(window)) host->watched = SetTimer(host->behind, 1, 15, OnWatch) != 0;
     }
 
-    const UINT dpi = GetDpiForWindow(host->behind ? host->behind : window);
+    const UINT dpi = lw::WindowDpi(host->behind ? host->behind : window);
     const float scale = dpi / 96.0f;
     bool ok = true;
     for (auto& [id, glass] : host->glasses) {
@@ -253,8 +253,8 @@ void MoveAhead(HWND window, const WINDOWPOS& to) {
     const bool sameSize = (to.flags & SWP_NOSIZE) || (to.cx == now.right - now.left && to.cy == now.bottom - now.top);
     if (!sameSize || (to.x == now.left && to.y == now.top)) return;
     POINT from{ now.left, now.top }, place{ to.x, to.y };
-    LogicalToPhysicalPointForPerMonitorDPI(window, &from);  // to real pixels; no change for a per-monitor aware app
-    LogicalToPhysicalPointForPerMonitorDPI(window, &place);
+    lw::ToPhysicalPoint(window, &from);  // to real pixels; no change for a per-monitor aware app
+    lw::ToPhysicalPoint(window, &place);
     const POINT by{ place.x - from.x, place.y - from.y };
     const HWND behind = host->behind;
     for (auto& [id, glass] : host->glasses) OffsetRect(&glass.bounds, by.x, by.y);
@@ -285,7 +285,7 @@ void Forget(HWND window) {
     for (const auto& [id, glass] : host.glasses) if (glass.panel) Engine::Get().Destroy(glass.panel);
     if (host.hidden) SetWindowDisplayAffinity(window, host.affinity);
     if (host.behind) {
-        Backdrop(window, host.backdrop);
+        SetBackdrop(window, host.backdrop);
         DestroyWindow(host.behind);
     }
 }
@@ -387,7 +387,9 @@ bool MakeHost(HWND window, const lw_options& options) {
             (host.behind && !SetWindowDisplayAffinity(host.behind, WDA_EXCLUDEFROMCAPTURE))) {
             SetWindowDisplayAffinity(window, host.affinity);
             if (host.behind) DestroyWindow(host.behind);
-            return Fail("Windows refused to hide this window from capture");
+            return Fail(lw::OsBuildNumber() > 0 && lw::OsBuildNumber() < 19041
+                            ? "hide_from_capture needs Windows 10 2004 (build 19041) or later"
+                            : "Windows refused to hide this window from capture");
         }
         host.hidden = true;
     }
@@ -396,7 +398,7 @@ bool MakeHost(HWND window, const lw_options& options) {
         if (host.behind) DestroyWindow(host.behind);
         return Fail("Windows refused to watch this window");
     }
-    if (host.behind) host.backdrop = Backdrop(window, DWMSBT_NONE);
+    if (host.behind) SetBackdrop(window, DWMSBT_NONE, &host.backdrop);
     host.cloak = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OnCloak, GetCurrentProcessId(),
                                  GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
     t_hosts.emplace(window, std::move(host));

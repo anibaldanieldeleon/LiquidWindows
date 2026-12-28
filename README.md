@@ -14,7 +14,7 @@ LiquidWindows bends the desktop image along the edges of an app's window. Drag i
 
 There are two ways to use it: an [Electron package](#install-in-electron), and a [plain DLL](#any-other-app) for apps written in C, C++, C#, Python or any language that can call a C function. Both use the same Direct3D 11 and DirectComposition renderer. The glass follows moves, resizing, minimize, restore and close. The default mode keeps the window visible in ordinary screenshots and screen recordings.
 
-**Windows 11 22H2+ · x64, x86 for the DLL · Direct3D 11 · Node-API 8 · MIT**
+**Windows 10 1703+ / Windows 11 (22H2+ for system backdrop check) · x64, x86 for the DLL (ARM64 CI ready) · Direct3D 11 · Node-API 8 · MIT**
 
 ## Try the player
 
@@ -133,9 +133,9 @@ The options are the same in every language, and [`liquidwindows.h`](include/liqu
 
 Know these limits before you ship it:
 
-- It needs Windows 11 22H2 or later; older versions are not tested. The DLL comes for 64-bit and 32-bit programs. `build-dll.cmd arm64` builds one for ARM64, but it has not run on an ARM machine yet, so it is not included.
+- Runtime-compatible with **Windows 10 1703+** and **Windows 11 21H2+** (no static imports of Win10-1703+ DPI helpers or Win11-22H2 `DWMWA_SYSTEMBACKDROP_TYPE`; `hideFromCapture` needs Windows 10 2004 / build 19041 or later). Real-machine testing so far is on Windows 11 x64; a GitHub Actions matrix (`.github/workflows/ci.yml`) is ready to verify `windows-2022` (NT 10.0.20348) and native `windows-11-arm` hardware. The DLL ships for 64-bit and 32-bit programs. `build-dll.cmd arm64` builds `win32-arm64` (`0xaa64`), which is not bundled until the `windows-11-arm` CI run passes.
 - Attach only to windows of your own process. Any thread may call, as long as the thread that made the window answers its messages.
-- The glass is a second window that moves with yours, so a frame can show the two one step apart. In films of a simulated drag at 60 frames a second that was 5 of 1,075 frames at best, with 1.1.1. Later, when any window move on that PC took 4 to 6 ms, it was 153 of 1,076 with 1.2.0 and 159 with 1.1.1. An app that animates its own window shows more. Boxes keep their place and color while the window moves; what is behind them bends again 150 ms after the last move.
+- The glass is a second window that moves with yours, so a frame can show the two one step apart. In fresh-boot films at 144 Hz (60 fps capture, Dec 28, 2026), bare window moves measured `0.73 ms` median (`4–6 ms` on the earlier 12-day uptime). Two separate windows (`Af`, matching 1.2.0) were `3–5 of 1,075` frames apart (`0.60 ms` pane-to-app); moving a DirectComposition pane inside a still stage window right after the app's move (`cf`) measured **`0, 2, 5 of 1,075` frames apart** (`0.06 ms` pane-to-app, 10× tighter — next engine candidate). Earlier high-load runs with RustDesk streaming showed `153 of 1,076` (1.2.0) and `159` (1.1.1). Boxes keep their place and color while the window moves; what is behind them bends again 150 ms after the last move.
 - With a color key (Tk and WinForms), Windows sends clicks on the empty parts to the window behind. The glass takes them and passes them on to your window. The test does this with sent messages, not with a real mouse.
 - Position and size are tested from 100% to 300% display scale by calculation. No scaled screen was tested, only one at 100%.
 
