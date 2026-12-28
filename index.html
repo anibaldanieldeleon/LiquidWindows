@@ -56,18 +56,18 @@ footer { margin-top: clamp(64px, 9vw, 112px); padding: 28px 0 48px; border-top: 
 <p class="lead">Liquid glass for Windows 11 apps. It bends the desktop along the edges of your window, live, where Windows Acrylic only blurs it. Works with Electron, WPF, WinForms, Qt, Tk, WebView2 and plain C.</p>
 <div class="links">
 <a href="https://github.com/anibaldanieldeleon/LiquidWindows">Get it on GitHub</a>
-<a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.1.1/LiquidWindows-1.1.1-any-app.zip">Download the DLL (zip)</a>
+<a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.2.0/LiquidWindows-1.2.0-any-app.zip">Download the 1.2.0 DLL (ZIP)</a>
 </div>
 <video src="glass.mp4" poster="glass.webp" width="1280" height="720" autoplay muted loop playsinline controls preload="none" aria-label="A music player window with LiquidWindows glass is dragged over a wallpaper, then shown once with Windows Acrylic and once with LiquidWindows"></video>
 <p class="note">The same Electron player with Windows Acrylic and with LiquidWindows. Acrylic follows your Windows settings, so its tint can look different on your PC.</p>
 
 <section>
 <h2>Add it to your app</h2>
-<p>You attach the glass to a window once. It follows moves, resizing, minimize, restore and close by itself.</p>
+<p>Cover the whole window or add glass to just the sidebar and toolbar. Each piece follows the window as it moves or resizes.</p>
 <div class="two">
 <div>
 <h3>Electron</h3>
-<pre tabindex="0"><code>npm install github:anibaldanieldeleon/LiquidWindows#v1.1.1</code></pre>
+<pre tabindex="0"><code>npm install github:anibaldanieldeleon/LiquidWindows#v1.2.0</code></pre>
 <h3>In the main process</h3>
 <pre tabindex="0"><code>const glass = require("liquidwindows");
 
@@ -77,7 +77,7 @@ const win = new BrowserWindow({
   backgroundMaterial: "acrylic",
 });
 glass.attach(win, { cornerRadius: 8 });</code></pre>
-<p class="note">Do this once Electron is ready, and keep the background of your page transparent. If the PC can't draw the glass, <code>attach</code> returns <code>null</code> and the window keeps its normal backdrop. The binary is included, so nothing gets compiled.</p>
+<p class="note">Run this after Electron is ready and keep the page background transparent. For a sidebar, pass <code>width: 240</code> to <code>attach</code>. Call it again for another area. If the PC can't draw the glass, <code>attach</code> returns <code>null</code> and the window keeps its normal backdrop.</p>
 </div>
 <div>
 <h3>C and C++</h3>
@@ -86,7 +86,7 @@ glass.attach(win, { cornerRadius: 8 });</code></pre>
 <pre tabindex="0"><code>var glass = new LiquidWindows.Glass(handle);</code></pre>
 <h3>Python</h3>
 <pre tabindex="0"><code>glass = liquidwindows.attach(hwnd, corner_radius=12)</code></pre>
-<p class="note">Put <code>liquidwindows.dll</code> next to your program and make the window see-through where the glass goes. The <a href="https://github.com/anibaldanieldeleon/LiquidWindows#any-other-app">README has the setting for each UI kit</a>.</p>
+<p class="note">Put <code>liquidwindows.dll</code> next to your program. Use the DLL at the top of the ZIP for 64-bit apps or the one in <code>x86</code> for 32-bit apps. The <a href="https://github.com/anibaldanieldeleon/LiquidWindows#any-other-app">README shows how to make the window transparent in each UI kit</a>.</p>
 </div>
 </div>
 </section>
@@ -102,8 +102,8 @@ glass.attach(win, { cornerRadius: 8 });</code></pre>
 <section>
 <h2>Know these limits first</h2>
 <ul>
-<li>It needs Windows 11 22H2 or later on x64. There is no ARM64 build yet.</li>
-<li>Outside Electron, the glass is a second window that moves with yours. In a drag test at 60 Hz, 5 of 1,079 frames showed the two one step apart.</li>
+<li>Use Windows 11 22H2 or later. The Electron package includes an x64 binary. The DLL comes in x64 and x86 versions. The ARM64 build is untested on hardware and is not included.</li>
+<li>By default, the DLL puts the glass in a separate window. During a drag, the two windows can briefly fall out of sync. In two tests on one PC, this happened in 54 and 153 frames out of 1,076 per test.</li>
 <li>Fast dragging can briefly show an earlier picture of the desktop.</li>
 <li>The DLL was checked at 100% display scale, on one PC. Reports from other graphics cards and scales help.</li>
 </ul>
@@ -111,7 +111,8 @@ glass.attach(win, { cornerRadius: 8 });</code></pre>
 
 <section>
 <h2>What it reads from your screen</h2>
-<p>To bend what is behind your window, it reads the pixels around it through the Windows Magnification API and leaves your own window out. The pixels stay in memory on your PC. There is no recording, no file upload and no network code.</p>
+<p>By default, LiquidWindows reads the pixels behind your window through the Windows Magnification API and leaves your window out. If you turn on <code>hideFromCapture</code>, it tries Desktop Duplication first. When Windows stops supplying pixels for half a second, the glass switches to a plain tint.</p>
+<p class="note">The pixels stay in memory on your PC. LiquidWindows has no recording, upload or network code. <a href="https://github.com/anibaldanieldeleon/LiquidWindows#screen-capture-and-privacy">Windows capture protection has limits</a>.</p>
 </section>
 </main>
 <footer>
