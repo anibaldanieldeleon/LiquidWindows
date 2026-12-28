@@ -68,8 +68,11 @@ public:
 
     // The anchor's own thread, from inside WM_WINDOWPOSCHANGING: draw its glass `delta` pixels further on
     // and wait for it, at most three quarters of a frame.
-    // `hold` keeps the picture back until ShowHeld, for a caller that waits before it moves the window.
+    // `hold` keeps the picture back until ShowHeld, for a caller that presents after the app moves.
     void BeforeMove(HWND anchor, POINT delta, bool hold = false);
+    // Stage mode (cf): called on the app's thread right inside WM_WINDOWPOSCHANGED so the DirectComposition
+    // offset commit lands immediately after the app's own move without moving a second HWND.
+    bool CommitStage(HWND anchor, POINT stageOrigin, const std::vector<std::pair<int, RECT>>& pieces);
     void ShowHeld(HWND anchor);
 
     const Counters& counters() const { return counters_; }
@@ -101,6 +104,10 @@ private:
         ComPtr<IDCompositionTarget> target;
         ComPtr<IDCompositionVisual> root;
     };
+    struct StageSlot {
+        ComPtr<IDCompositionVisual> visual;
+        POINT offset{ LONG_MIN, LONG_MIN };
+    };
     // What one way of reading the screen has got so far.
     struct Picture {
         Backdrop backdrop;
@@ -122,12 +129,12 @@ private:
     void RunJobs();
     int64_t NextWakeUs() const;
 
-    // Engine thread only from here on.
+    // Engine thread only from here on (except leaf-locked dcompLock_ operations).
     HRESULT InitGpu();
     void DropGpu();
     void Recover(int64_t now);
     HRESULT Embed(Panel& panel);
-    void Position(Panel& panel);
+    void Position(int id, Panel& panel);
     void Attach(Panel& panel, bool attach);
     void Render(Panel& panel, const Picture& picture, bool still, bool boxesBend, bool hold);
     void Tick(int64_t now, bool premove = false, bool hold = false);
@@ -157,6 +164,10 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<IDXGIFactory2> factory_;
     ComPtr<IDCompositionDevice> dcomp_;
+    // Leaf lock guarding dcomp_ tree mutations & Commit() so WM_WINDOWPOSCHANGED can commit stage offsets
+    // immediately without waiting behind GPU rendering, capture, or Present.
+    std::mutex dcompLock_;
+    std::map<HWND, std::map<int, StageSlot>> stageSlots_;
     Lens lens_;
     bool lost_ = false;
     bool uncommitted_ = false;

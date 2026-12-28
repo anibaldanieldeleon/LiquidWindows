@@ -12,19 +12,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: win11-24h2-x64
+          - name: server-2025-x64
             os: windows-2025
             arch: x64
             build-addon: true
-          - name: win11-24h2-ia32
+          - name: server-2025-ia32
             os: windows-2025
             arch: ia32
             build-addon: false
-          - name: win10-era-20348-x64
+          - name: server-2022-20348-x64
             os: windows-2022
             arch: x64
             build-addon: false
-          - name: win10-era-20348-ia32
+          - name: server-2022-20348-ia32
             os: windows-2022
             arch: ia32
             build-addon: false
@@ -77,12 +77,12 @@ jobs:
         if: matrix.build-addon
         run: npm run build
 
-      - name: DLL load + Python/C# ABI smoke check
+      - name: DLL load, Python ABI and 8 exports
         shell: pwsh
         run: |
           $env:LW_ARCH = "${{ matrix.arch }}"
           python -c "
-          import ctypes, os, sys
+          import ctypes, os
           arch = os.environ['LW_ARCH']
           dll_path = os.path.abspath(f'prebuilds/win32-{arch}/liquidwindows.dll')
           dll = ctypes.CDLL(dll_path)
@@ -91,31 +91,32 @@ jobs:
           dll.lw_defaults.argtypes = [ctypes.POINTER(_Options)]
           dll.lw_supported.restype = ctypes.c_int32
           dll.lw_error.restype = ctypes.c_char_p
+          for fn in ('lw_supported','lw_defaults','lw_attach','lw_update','lw_boxes','lw_state','lw_detach','lw_error'):
+              getattr(dll, fn)
           opt = _Options()
           dll.lw_defaults(opt)
           assert opt.size == ctypes.sizeof(_Options), f'bad size {opt.size}'
           sup = dll.lw_supported()
+          print(f'LoadLibrary + all 8 exports OK ({dll_path})')
           print(f'lw_defaults OK (size={opt.size}), lw_supported={sup}, err={dll.lw_error().decode()!r}')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+              f.write(f'LW_SUPPORTED={sup}\n')
           if not sup:
               print('NOTE: headless runner has no hardware D3D11 GPU; DLL loaded & initialized cleanly.')
           "
 
-      - name: Verify all 8 DLL exports (LoadLibrary)
+      - name: Run full DLL window test (when lw_supported=1)
+        if: env.LW_SUPPORTED == '1'
+        shell: cmd
+        run: test\dll.cmd ${{ matrix.arch }}
+
+      - name: Test native Python loader and Node addon
+        if: matrix.build-addon
         shell: pwsh
         run: |
-          $dll = [IO.Path]::GetFullPath("prebuilds\win32-${{ matrix.arch }}\liquidwindows.dll")
-          $src = 'using System; using System.Runtime.InteropServices; public class L { [DllImport("kernel32", SetLastError=true)] public static extern IntPtr LoadLibrary(string p); [DllImport("kernel32")] public static extern IntPtr GetProcAddress(IntPtr m, string n); }'
-          Add-Type -TypeDefinition $src
-          $m = [L]::LoadLibrary($dll)
-          if ($m -eq [IntPtr]::Zero) { throw "LoadLibrary failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-          foreach ($f in 'lw_supported','lw_defaults','lw_attach','lw_update','lw_boxes','lw_state','lw_detach','lw_error') {
-            if ([L]::GetProcAddress($m, $f) -eq [IntPtr]::Zero) { throw "missing export $f" }
-          }
-          Write-Host "LoadLibrary + all 8 exports OK ($dll)"
-
-      - name: Run full DLL window test (when hardware D3D11 is present)
-        shell: cmd
-        run: test\dll.cmd ${{ matrix.arch }} || echo "::warning::dll-test skipped/failed on headless runner (no hardware display?)"
+          python -c "import sys; sys.path.insert(0, 'bindings'); import liquidwindows; print('Python supported:', liquidwindows.supported())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node -e "const native = require('./build/Release/liquidwindows.node'); if (process.arch !== '${{ matrix.arch }}') throw Error(process.arch); console.log('Node supported:', native.isSupported())"
 
       - name: Upload built ARM64 artifacts
         if: matrix.arch == 'arm64'

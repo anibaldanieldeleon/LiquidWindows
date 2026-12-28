@@ -7,7 +7,7 @@ Keep liquidwindows.dll next to this file. The window has to be see-through where
 README.md has the setting for each UI kit. Call it on the UI thread, once the window exists.
 """
 import ctypes
-import platform
+import sysconfig
 from pathlib import Path
 
 
@@ -24,7 +24,7 @@ class _Box(ctypes.Structure):
 
 def _load():
     here = Path(__file__).resolve().parent
-    kind = "ia32" if ctypes.sizeof(ctypes.c_void_p) == 4 else "arm64" if "ARM64" in platform.python_compiler() else "x64"
+    kind = "ia32" if ctypes.sizeof(ctypes.c_void_p) == 4 else "arm64" if sysconfig.get_platform().lower() == "win-arm64" else "x64"
     for path in (here / "liquidwindows.dll", here.parent / "prebuilds" / f"win32-{kind}" / "liquidwindows.dll"):
         if path.exists():
             dll = ctypes.CDLL(str(path))

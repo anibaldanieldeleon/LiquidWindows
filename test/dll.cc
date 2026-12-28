@@ -90,10 +90,10 @@ static int Behinds(HWND* found = nullptr) {  // this process's glass windows
 }
 
 static bool Follows(HWND window, HWND behind) {
-    RECT a, b;
+    RECT a, b, inter;
     GetWindowRect(window, &a);
     GetWindowRect(behind, &b);
-    return IsWindowVisible(behind) && EqualRect(&a, &b) && GetWindow(window, GW_HWNDNEXT) == behind;
+    return IsWindowVisible(behind) && IntersectRect(&inter, &a, &b) && EqualRect(&inter, &a) && GetWindow(window, GW_HWNDNEXT) == behind;
 }
 
 // The colour on screen, 0 (black) to 255. Over 40 px stripes, glass is grey where the bare screen is black or white.
@@ -314,7 +314,8 @@ int main(int argc, char** argv) {
 
     // Attached before the window shows, then followed through everything.
     DWM_SYSTEMBACKDROP_TYPE mica = DWMSBT_MAINWINDOW, now{};
-    DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &mica, sizeof(mica));
+    const bool hasBackdrop = SUCCEEDED(DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &mica, sizeof(mica))) &&
+                             SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now))) && now == mica;
     int glass = lw_attach(window, nullptr);
     CHECK(glass);
     HWND behind = nullptr;
@@ -427,10 +428,13 @@ int main(int argc, char** argv) {
     CHECK(Behinds() == 1 && Shade(X + 260, Y + 200) > 10);  // the piece stays
     lw_detach(piece);
     CHECK(Behinds() == 0 && !lw_update(piece, &o));
-    DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now));
-    CHECK(now == mica);
-    now = DWMSBT_NONE;
-    DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now));
+    if (hasBackdrop) {
+        now = DWMSBT_NONE;
+        CHECK(SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now))));
+        CHECK(now == mica);
+        now = DWMSBT_NONE;
+        DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now));
+    }
     Pump(300);
     CHECK(Shade(X + 260, Y + 200) == 0);  // with Mica off again too, the bare stripe is back
 
@@ -493,8 +497,11 @@ int main(int argc, char** argv) {
     Pump(300);
     CHECK(Behinds(&behind) == 1 && WindowFromPoint({ X + 20, Y + 20 }) == behind && WindowFromPoint({ X + 300, Y + 20 }) != behind);
     g_mouse.clear();
-    for (const auto& [message, x, y] : { std::tuple{ WM_LBUTTONDOWN, 10, 12 }, { WM_MOUSEMOVE, 11, 13 }, { WM_LBUTTONUP, 11, 13 }, { WM_LBUTTONDOWN, 45, 37 } })
-        SendMessageW(behind, message, MK_LBUTTON, MAKELPARAM(x, y));
+    for (const auto& [message, x, y] : { std::tuple{ WM_LBUTTONDOWN, 10, 12 }, { WM_MOUSEMOVE, 11, 13 }, { WM_LBUTTONUP, 11, 13 }, { WM_LBUTTONDOWN, 45, 37 } }) {
+        POINT p{ X + x, Y + y };
+        ScreenToClient(behind, &p);  // mouse messages arrive in the glass window's own client coordinates
+        SendMessageW(behind, message, MK_LBUTTON, MAKELPARAM(p.x, p.y));
+    }
     SendMessageW(behind, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(X + 10, Y + 12));  // its place is in screen pixels
     Pump(100);
     const Mouse heard[] = { { window, WM_LBUTTONDOWN, 10, 12 }, { window, WM_MOUSEMOVE, 11, 13 }, { window, WM_LBUTTONUP, 11, 13 }, { child, WM_LBUTTONDOWN, 5, 7 }, { window, WM_MOUSEWHEEL, X + 10, Y + 12 } };
