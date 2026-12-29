@@ -3,12 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LiquidWindows: liquid glass for Windows 11 apps (Electron, WPF, Qt)</title>
-<meta name="description" content="Open source liquid glass for Windows 11 apps. Bends the desktop along the edges of your window instead of only blurring it. For Electron, WPF, WinForms, Qt, Tk, WebView2 and C.">
+<title>LiquidWindows: live liquid glass for Windows 10 and 11 apps (Electron, WPF, Qt, Tk)</title>
+<meta name="description" content="Free open-source liquid glass for Windows 10 and 11. Live desktop refraction bends the pixels behind your window along its edges, unlike Acrylic or Mica blur. Prebuilt x64, x86 and ARM64 DLLs for Electron, WPF, WinForms, Qt, Tk, WebView2 and C.">
 <link rel="canonical" href="https://anibaldanieldeleon.github.io/LiquidWindows/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="LiquidWindows: liquid glass for Windows 11 apps">
-<meta property="og:description" content="Bends the desktop along the edges of your app's window instead of only blurring it. Electron, WPF, WinForms, Qt, Tk, WebView2 and C. MIT.">
+<meta property="og:title" content="LiquidWindows: live liquid glass for Windows 10 and 11 apps">
+<meta property="og:description" content="Live desktop refraction for Electron, WPF, WinForms, Qt, Tk, WebView2 and C. Bends the desktop along your window's edges. Free, MIT, x64 / x86 / ARM64.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "LiquidWindows",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "1.3.0",
+  "description": "Open-source live desktop refraction for Windows apps: bends the pixels behind a window along its edges with Direct3D 11 and DirectComposition. Supports Electron, WPF, WinForms, Qt, Tk, WebView2 and C.",
+  "url": "https://anibaldanieldeleon.github.io/LiquidWindows/",
+  "codeRepository": "https://github.com/anibaldanieldeleon/LiquidWindows",
+  "downloadUrl": "https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.3.0/LiquidWindows-1.3.0-any-app.zip",
+  "license": "https://opensource.org/licenses/MIT",
+  "author": { "@type": "Person", "name": "Anibal Deleon" },
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
 <meta property="og:url" content="https://anibaldanieldeleon.github.io/LiquidWindows/">
 <meta property="og:image" content="https://anibaldanieldeleon.github.io/LiquidWindows/preview.jpg">
 <meta property="og:image:width" content="1280">
@@ -53,10 +70,10 @@ footer { margin-top: clamp(64px, 9vw, 112px); padding: 28px 0 48px; border-top: 
 <body>
 <main>
 <h1>LiquidWindows</h1>
-<p class="lead">Liquid glass for Windows 11 apps. It bends the desktop along the edges of your window, live, where Windows Acrylic only blurs it. Works with Electron, WPF, WinForms, Qt, Tk, WebView2 and plain C.</p>
+<p class="lead">Liquid glass for Windows 10 and Windows 11 apps (x64, x86, ARM64). It bends the desktop along the edges of your window, live, where Windows Acrylic only blurs it. Works with Electron, WPF, WinForms, Qt, Tk, WebView2 and plain C.</p>
 <div class="links">
 <a href="https://github.com/anibaldanieldeleon/LiquidWindows">Get it on GitHub</a>
-<a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.2.0/LiquidWindows-1.2.0-any-app.zip">Download the 1.2.0 DLL (ZIP)</a>
+<a href="https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.3.0/LiquidWindows-1.3.0-any-app.zip">Download the 1.3.0 DLL (ZIP)</a>
 </div>
 <video src="glass.mp4" poster="glass.webp" width="1280" height="720" autoplay muted loop playsinline controls preload="none" aria-label="A music player window with LiquidWindows glass is dragged over a wallpaper, then shown once with Windows Acrylic and once with LiquidWindows"></video>
 <p class="note">The same Electron player with Windows Acrylic and with LiquidWindows. Acrylic follows your Windows settings, so its tint can look different on your PC.</p>
@@ -67,7 +84,7 @@ footer { margin-top: clamp(64px, 9vw, 112px); padding: 28px 0 48px; border-top: 
 <div class="two">
 <div>
 <h3>Electron</h3>
-<pre tabindex="0"><code>npm install github:anibaldanieldeleon/LiquidWindows#v1.2.0</code></pre>
+<pre tabindex="0"><code>npm install github:anibaldanieldeleon/LiquidWindows#v1.3.0</code></pre>
 <h3>In the main process</h3>
 <pre tabindex="0"><code>const glass = require("liquidwindows");
 
@@ -86,7 +103,7 @@ glass.attach(win, { cornerRadius: 8 });</code></pre>
 <pre tabindex="0"><code>var glass = new LiquidWindows.Glass(handle);</code></pre>
 <h3>Python</h3>
 <pre tabindex="0"><code>glass = liquidwindows.attach(hwnd, corner_radius=12)</code></pre>
-<p class="note">Put <code>liquidwindows.dll</code> next to your program. Use the DLL at the top of the ZIP for 64-bit apps or the one in <code>x86</code> for 32-bit apps. The <a href="https://github.com/anibaldanieldeleon/LiquidWindows#any-other-app">README shows how to make the window transparent in each UI kit</a>.</p>
+<p class="note">Put <code>liquidwindows.dll</code> next to your program. Use the DLL at the top of the ZIP for 64-bit apps, <code>x86</code> for 32-bit apps, or <code>arm64</code> for Windows on ARM. The <a href="https://github.com/anibaldanieldeleon/LiquidWindows#any-other-app">README shows how to make the window transparent in each UI kit</a>.</p>
 </div>
 </div>
 </section>
@@ -102,10 +119,10 @@ glass.attach(win, { cornerRadius: 8 });</code></pre>
 <section>
 <h2>Know these limits first</h2>
 <ul>
-<li>Use Windows 11 22H2 or later. The Electron package includes an x64 binary. The DLL comes in x64 and x86 versions. The ARM64 build is untested on hardware and is not included.</li>
-<li>By default, the DLL puts the glass in a separate window. During a drag, the two windows can briefly fall out of sync. In two tests on one PC, this happened in 54 and 153 frames out of 1,076 per test.</li>
+<li>Supports Windows 10 1703+ and Windows 11 (<code>hideFromCapture</code> needs Windows 10 2004 / build 19041+). Verified in CI across Windows Server 2022 (NT 10.0.20348, x64 and x86), Windows Server 2025 (x64 and x86), and native Windows 11 ARM64. Prebuilt x64, x86, and ARM64 DLLs (plus x64 and ARM64 Electron addons) are included.</li>
+<li>During motion on non-layered, capturable windows, the backing window expands to a still virtual-screen stage and commits offsets in <code>WM_WINDOWPOSCHANGED</code> (restoring tight bounds 250 ms after motion stops). In 144 Hz films (60 fps capture, Dec 28, 2026), self-animating windows dropped from 37–48 to 21–28 apart per 1,076 frames, drag CPU fell from 41.6% to 16.9%, and private RAM fell from 90.3 MB to 86.7 MB. Regular drags measured 1–9 apart per 1,076 frames.</li>
 <li>Fast dragging can briefly show an earlier picture of the desktop.</li>
-<li>The DLL was checked at 100% display scale, on one PC. Reports from other graphics cards and scales help.</li>
+<li>Verified live at 100%, 125%, 150%, 175%, and 200% display scaling (0 px edge error on every scale). In Tk 9.0, real mouse clicks, drags, releases, and buttons work on empty transparent glass; Tk ignores wheel events over <code>-transparentcolor</code> pixels because <code>WindowFromPoint</code> sees the glass window behind.</li>
 </ul>
 </section>
 
