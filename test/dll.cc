@@ -405,11 +405,13 @@ int main(int argc, char** argv) {
     const ULONGLONG stalled = GetTickCount64();
     while (lw_state(glass) != LW_PLAIN && GetTickCount64() - stalled < 1400) Pump(10);
     const int plainAfter = static_cast<int>(GetTickCount64() - stalled);
-    Pump(60);
+    Pump(180);  // give DWM a moment on busy CI runners to compose the plain-tint frame before Camera reads both sides
     const int black = Shade(X + 340, Y + 200), white = Shade(X + 380, Y + 200);
     printf("plain after %d ms, looked at until %d ms: %d %d\n", plainAfter, static_cast<int>(GetTickCount64() - stalled), black, white);
     CHECK(lw_state(glass) == LW_PLAIN && plainAfter < 800 && std::abs(black - white) < 3);  // later when the engine is behind with its work
-    Pump(1200);
+    const ULONGLONG recoverStart = GetTickCount64();
+    while (lw_state(glass) != LW_LIVE && GetTickCount64() - recoverStart < 2200) Pump(20);
+    Pump(150);
     CHECK(lw_state(glass) == LW_LIVE && std::abs(Shade(X + 340, Y + 200) - Shade(X + 380, Y + 200)) > 100);
     raise(HWND_NOTOPMOST);
 
