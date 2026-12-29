@@ -6,6 +6,7 @@
 
 #include "clock.h"
 #include "layout.h"
+#include "os_compat.h"
 
 namespace lw {
 namespace {
@@ -184,10 +185,21 @@ void Engine::Destroy(int id) {
         Attach(it->second, false);
         const HWND anchor = it->second.anchor;
         panels_.erase(it);
+        {
+            std::lock_guard<std::mutex> lock(dcompLock_);
+            auto sit = stageSlots_.find(anchor);
+            if (sit != stageSlots_.end()) {
+                sit->second.erase(id);
+                if (sit->second.empty()) stageSlots_.erase(sit);
+            }
+        }
         const bool anchorUsed = std::any_of(panels_.begin(), panels_.end(),
                                             [anchor](const auto& entry) { return entry.second.anchor == anchor; });
         if (!anchorUsed) {
-            if (dcomp_) dcomp_->Commit();  // the visual leaves before its target does
+            {
+                std::lock_guard<std::mutex> lock(dcompLock_);
+                if (dcomp_) dcomp_->Commit();  // the visual leaves before its target does
+            }
             uncommitted_ = false;
             anchors_.erase(anchor);
         }
@@ -207,7 +219,7 @@ void Engine::Show(int id, bool shown) {
             return;
         }
         if (FAILED(Embed(*panel))) return;
-        Position(*panel);
+        Position(id, *panel);
         panel->dirty = true;
         Tick(NowUs());  // draws from what was read, and asks for a read if that does not cover the panel
         Attach(*panel, true);
@@ -224,7 +236,7 @@ void Engine::Place(int id, const RECT& bounds) {
         if (!resized) lastMoveUs_ = NowUs();
         panel->bounds = bounds;
         panel->dirty = true;  // drawn after the last job, once: an app may place its glass a thousand times a second
-        if (panel->shown) Position(*panel);  // shows with the picture, at the round's Commit
+        if (panel->shown) Position(id, *panel);  // shows with the picture, at the round's Commit
     });
 }
 
@@ -298,6 +310,32 @@ void Engine::BeforeMove(HWND anchor, POINT delta, bool hold) {
     }
 }
 
+bool Engine::CommitStage(HWND anchor, POINT stageOrigin, const std::vector<std::pair<int, RECT>>& pieces) {
+    if (!running_ || pieces.empty()) return false;
+    bool moved = false;
+    {
+        std::lock_guard<std::mutex> lock(dcompLock_);
+        if (!dcomp_) return false;
+        auto ait = stageSlots_.find(anchor);
+        if (ait == stageSlots_.end()) return false;
+        for (const auto& [id, bounds] : pieces) {
+            auto pit = ait->second.find(id);
+            if (pit == ait->second.end() || !pit->second.visual) continue;
+            const POINT next{ bounds.left - stageOrigin.x, bounds.top - stageOrigin.y };
+            if (next.x == pit->second.offset.x && next.y == pit->second.offset.y) continue;
+            pit->second.visual->SetOffsetX(static_cast<float>(next.x));
+            pit->second.visual->SetOffsetY(static_cast<float>(next.y));
+            pit->second.offset = next;
+            moved = true;
+        }
+        if (moved && FAILED(dcomp_->Commit())) {
+            for (auto& [id, slot] : ait->second) slot.offset = {LONG_MIN, LONG_MIN};
+            return false;
+        }
+    }
+    return moved;
+}
+
 void Engine::ShowHeld(HWND anchor) {
     if (!running_ || shown_ <= 0) return;
     Post([this, anchor] {
@@ -312,7 +350,7 @@ void Engine::ShowHeld(HWND anchor) {
 // ---- The engine thread ----
 
 void Engine::Run(HANDLE ready, HRESULT* startResult) {
-    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // real pixels in any app
+    SetThreadRealPixels();  // real pixels in any app (no-op before Windows 10 1703)
     HRESULT hr = InitGpu();
     *startResult = hr;
     if (FAILED(hr)) running_ = false;
@@ -341,8 +379,9 @@ void Engine::Run(HANDLE ready, HRESULT* startResult) {
         RunJobs();
         if (lost_ && start >= retryGpuUs_) Recover(start);
         Tick(NowUs());
-        if (uncommitted_ && dcomp_) {
-            dcomp_->Commit();
+        if (uncommitted_) {
+            std::lock_guard<std::mutex> lock(dcompLock_);
+            if (dcomp_) dcomp_->Commit();
             uncommitted_ = false;
         }
         counters_.workUs += NowUs() - start;
@@ -386,7 +425,10 @@ HRESULT Engine::InitGpu() {
     if (SUCCEEDED(hr)) hr = device_.As(&dxgi);
     if (SUCCEEDED(hr)) hr = dxgi->GetAdapter(&adapter);
     if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory_));
-    if (SUCCEEDED(hr)) hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&dcomp_));
+    if (SUCCEEDED(hr)) {
+        std::lock_guard<std::mutex> lock(dcompLock_);
+        hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&dcomp_));
+    }
     if (SUCCEEDED(hr)) hr = lens_.Init(device_.Get());
     if (FAILED(hr)) DropGpu();
     return hr;
@@ -406,11 +448,15 @@ void Engine::DropGpu() {
         panel.dirty = true;
     }
     anchors_.clear();
+    {
+        std::lock_guard<std::mutex> lock(dcompLock_);
+        stageSlots_.clear();
+        dcomp_.Reset();
+    }
     Release(magnified_);
     Release(copied_);
     Release(plain_);
     lens_ = Lens{};
-    dcomp_.Reset();
     factory_.Reset();
     if (context_) context_->ClearState();
     context_.Reset();
@@ -430,7 +476,7 @@ void Engine::Recover(int64_t now) {
     lost_ = false;
     for (auto& [id, panel] : panels_) {
         if (!panel.shown || FAILED(Embed(panel))) continue;
-        Position(panel);
+        Position(id, panel);
     }
     Tick(NowUs());
     for (auto& [id, panel] : panels_) {
@@ -446,10 +492,13 @@ HRESULT Engine::Embed(Panel& panel) {
     if (found == anchors_.end()) {
         ++counters_.embedChecks;
         Anchor anchor;
-        // topmost FALSE: under the window's child windows, where Chromium draws the page.
-        hr = dcomp_->CreateTargetForHwnd(panel.anchor, FALSE, &anchor.target);
-        if (SUCCEEDED(hr)) hr = dcomp_->CreateVisual(&anchor.root);
-        if (SUCCEEDED(hr)) hr = anchor.target->SetRoot(anchor.root.Get());
+        {
+            std::lock_guard<std::mutex> lock(dcompLock_);
+            // topmost FALSE: under the window's child windows, where Chromium draws the page.
+            hr = dcomp_->CreateTargetForHwnd(panel.anchor, FALSE, &anchor.target);
+            if (SUCCEEDED(hr)) hr = dcomp_->CreateVisual(&anchor.root);
+            if (SUCCEEDED(hr)) hr = anchor.target->SetRoot(anchor.root.Get());
+        }
         if (FAILED(hr)) {
             counters_.embedLastError = hr;
             return hr;
@@ -458,7 +507,10 @@ HRESULT Engine::Embed(Panel& panel) {
         uncommitted_ = true;
     }
     if (!panel.visual) {
-        hr = dcomp_->CreateVisual(&panel.visual);
+        {
+            std::lock_guard<std::mutex> lock(dcompLock_);
+            hr = dcomp_->CreateVisual(&panel.visual);
+        }
         if (FAILED(hr)) return hr;
     }
     const SIZE size{ panel.bounds.right - panel.bounds.left, panel.bounds.bottom - panel.bounds.top };
@@ -484,7 +536,10 @@ HRESULT Engine::Embed(Panel& panel) {
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
         desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         hr = factory_->CreateSwapChainForComposition(device_.Get(), &desc, nullptr, &panel.chain);
-        if (SUCCEEDED(hr)) hr = panel.visual->SetContent(panel.chain.Get());
+        if (SUCCEEDED(hr)) {
+            std::lock_guard<std::mutex> lock(dcompLock_);
+            hr = panel.visual->SetContent(panel.chain.Get());
+        }
         if (FAILED(hr)) {
             panel.chain.Reset();
             return hr;
@@ -502,16 +557,22 @@ HRESULT Engine::Embed(Panel& panel) {
     return S_OK;
 }
 
-// Only from JavaScript's jobs, after the window is where the bounds say: during BeforeMove the window has
-// not moved yet, and the offset inside it does not change with a move anyway.
-void Engine::Position(Panel& panel) {
+// Serialize layout changes with offsets committed on the window thread.
+void Engine::Position(int id, Panel& panel) {
     POINT client{ 0, 0 };
     if (!panel.visual || !ClientToScreen(panel.anchor, &client)) return;
     const POINT offset{ panel.bounds.left - client.x, panel.bounds.top - client.y };
-    if (offset.x == panel.offset.x && offset.y == panel.offset.y) return;
+    std::lock_guard<std::mutex> lock(dcompLock_);
+    StageSlot& slot = stageSlots_[panel.anchor][id];
+    slot.visual = panel.visual;
+    if (offset.x == slot.offset.x && offset.y == slot.offset.y) {
+        panel.offset = offset;
+        return;
+    }
     panel.visual->SetOffsetX(static_cast<float>(offset.x));
     panel.visual->SetOffsetY(static_cast<float>(offset.y));
     panel.offset = offset;
+    slot.offset = offset;
     uncommitted_ = true;
 }
 
@@ -519,8 +580,12 @@ void Engine::Attach(Panel& panel, bool attach) {
     if (panel.inTree == attach || !panel.visual) return;
     auto found = anchors_.find(panel.anchor);
     if (found == anchors_.end()) return;
-    const HRESULT hr = attach ? found->second.root->AddVisual(panel.visual.Get(), FALSE, nullptr)
-                              : found->second.root->RemoveVisual(panel.visual.Get());
+    HRESULT hr;
+    {
+        std::lock_guard<std::mutex> lock(dcompLock_);
+        hr = attach ? found->second.root->AddVisual(panel.visual.Get(), FALSE, nullptr)
+                    : found->second.root->RemoveVisual(panel.visual.Get());
+    }
     if (SUCCEEDED(hr)) {
         panel.inTree = attach;
         uncommitted_ = true;

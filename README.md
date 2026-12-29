@@ -14,7 +14,7 @@ LiquidWindows bends the desktop image along the edges of an app's window. Drag i
 
 There are two ways to use it: an [Electron package](#install-in-electron), and a [plain DLL](#any-other-app) for apps written in C, C++, C#, Python or any language that can call a C function. Both use the same Direct3D 11 and DirectComposition renderer. The glass follows moves, resizing, minimize, restore and close. The default mode keeps the window visible in ordinary screenshots and screen recordings.
 
-**Windows 11 22H2+ · x64, x86 for the DLL · Direct3D 11 · Node-API 8 · MIT**
+**Windows 10 1703+ / Windows 11 · x64, x86, and ARM64 · Direct3D 11 · Node-API 8 · MIT**
 
 ## Try the player
 
@@ -23,7 +23,7 @@ There are two ways to use it: an [Electron package](#install-in-electron), and a
 The clip shows the same player on one Windows 11 desktop. Acrylic follows your Windows settings, so its tint can differ on your machine.
 
 ```sh
-git clone --branch v1.2.0 https://github.com/anibaldanieldeleon/LiquidWindows.git
+git clone --branch v1.3.0 https://github.com/anibaldanieldeleon/LiquidWindows.git
 cd LiquidWindows
 npm ci
 npm run example
@@ -36,10 +36,10 @@ Drag the cover art to move the window. Press **G** to switch between Windows Acr
 In an Electron project, install the tagged release from GitHub.
 
 ```sh
-npm install github:anibaldanieldeleon/LiquidWindows#v1.2.0
+npm install github:anibaldanieldeleon/LiquidWindows#v1.3.0
 ```
 
-The package includes a Windows x64 binary and TypeScript declarations. Use it in the **main process**, after Electron is ready.
+The package includes Windows x64 and ARM64 binaries and TypeScript declarations. Use it in the **main process**, after Electron is ready.
 
 ```js
 const { app, BrowserWindow } = require("electron");
@@ -96,9 +96,9 @@ sidebar.update({ width: 300, boxes: [{ x: 12, y: 12, width: 276, height: 44, cor
 
 ## Any other app
 
-Download [LiquidWindows-1.2.0-any-app.zip](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.2.0/LiquidWindows-1.2.0-any-app.zip) and put `liquidwindows.dll` next to your program. For a 32-bit program, take the one in the `x86` folder. The same files are in this repository. Then attach the glass to your window's handle (`HWND`). The glass follows the window from there, and closing the window removes it.
+Download [LiquidWindows-1.3.0-any-app.zip](https://github.com/anibaldanieldeleon/LiquidWindows/releases/download/v1.3.0/LiquidWindows-1.3.0-any-app.zip) and put `liquidwindows.dll` next to your program. For a 32-bit program, take the one in `x86`; for ARM64, take the one in `arm64`. The same files are in this repository. Then attach the glass to your window's handle (`HWND`). The glass follows the window from there, and closing the window removes it.
 
-**C or C++**, with [`liquidwindows.h`](include/liquidwindows.h) and the `liquidwindows.lib` of your kind of program ([64-bit](prebuilds/win32-x64), [32-bit](prebuilds/win32-ia32)):
+**C or C++**, with [`liquidwindows.h`](include/liquidwindows.h) and the `liquidwindows.lib` of your kind of program ([64-bit](prebuilds/win32-x64), [32-bit](prebuilds/win32-ia32), [ARM64](prebuilds/win32-arm64)):
 
 ```c
 if (!lw_attach(hwnd, NULL)) puts(lw_error());
@@ -133,11 +133,11 @@ The options are the same in every language, and [`liquidwindows.h`](include/liqu
 
 Know these limits before you ship it:
 
-- It needs Windows 11 22H2 or later; older versions are not tested. The DLL comes for 64-bit and 32-bit programs. `build-dll.cmd arm64` builds one for ARM64, but it has not run on an ARM machine yet, so it is not included.
+- Runtime-compatible with **Windows 10 1703+** and **Windows 11** (no static imports of Win10-1703+ DPI helpers or Win11-22H2 `DWMWA_SYSTEMBACKDROP_TYPE`; `hideFromCapture` checks build 19041 / Windows 10 2004+ explicitly). GitHub Actions (`.github/workflows/ci.yml`) runs real DLL window tests on `windows-2022` (NT 10.0.20348, x64 and x86), `windows-2025` (NT 10.0.26100, x64 and x86), and native `windows-11-arm` (Build 26200, ARM64). `win32-x64`, `win32-ia32`, and `win32-arm64` DLLs (plus `x64` and `arm64` `.node` addons) are bundled and tested.
 - Attach only to windows of your own process. Any thread may call, as long as the thread that made the window answers its messages.
-- The glass is a second window that moves with yours, so a frame can show the two one step apart. In films of a simulated drag at 60 frames a second that was 5 of 1,075 frames at best, with 1.1.1. Later, when any window move on that PC took 4 to 6 ms, it was 153 of 1,076 with 1.2.0 and 159 with 1.1.1. An app that animates its own window shows more. Boxes keep their place and color while the window moves; what is behind them bends again 150 ms after the last move.
-- With a color key (Tk and WinForms), Windows sends clicks on the empty parts to the window behind. The glass takes them and passes them on to your window. The test does this with sent messages, not with a real mouse.
-- Position and size are tested from 100% to 300% display scale by calculation. No scaled screen was tested, only one at 100%.
+- The glass is a separate backing window that expands to a still virtual-screen stage while non-layered, capturable windows move (restoring tight bounds 250 ms after motion stops) and commits DirectComposition visual offsets immediately in `WM_WINDOWPOSCHANGED`. In Dec 28, 2026 side-by-side 144 Hz films (60 fps capture, 3 runs of ~1,075 frames each): `glide` (self-animating window) dropped from `48, 41, 37` apart (`1.2.0`) to `28, 21, 22` apart (`-44%`), drag CPU fell from `41.6%` to `16.9%` of one core (`-59%`), and private memory dropped from `90.3 MB` to `86.7 MB` (`ws 70.9 vs 70.7 MB`). Dragging with `WM_ENTERSIZEMOVE` measured `7, 9, 1` apart (`max 26 px`) vs `3, 3, 2` for `1.2.0` (`max 301 px` outlier); boxes during glide measured `37, 21, 26` apart. In the bare `stage.cc` experiment, `cf` (`DComp::Commit` in `WM_WINDOWPOSCHANGED`) hit `0, 2, 5` apart at `0.06 ms` pane-to-app (vs `0.60 ms` for two window moves). Earlier high-load runs with RustDesk streaming showed `153 of 1,076` (1.2.0) and `159` (1.1.1). Boxes keep their place and color while the window moves; what is behind them bends again 150 ms after the last move.
+- With a color key (Tk and WinForms), Windows sends clicks on the empty parts to the window behind. The glass takes them and passes them on to your window. Tested with real `SendInput` mouse events in Tk 9.0: down, drag motion, release, and clicking a real `tk.Button` all pass. `WM_MOUSEWHEEL` is forwarded to `TkChild`, but Tk 9.0 itself ignores wheel events over `-transparentcolor` pixels (because `WindowFromPoint` returns `LiquidWindowsGlass`, not `TkChild`); wheel events over solid widgets work normally.
+- Position and size are verified both by calculation (100% to 300%) and live on a secondary monitor at **125% (120 dpi), 150% (144 dpi), 175% (168 dpi), and 200% (192 dpi)** — all `0 px` error on every edge.
 
 ## Screen capture and privacy
 

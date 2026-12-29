@@ -19,6 +19,7 @@
 
 #include "engine.h"
 #include "layout.h"
+#include "os_compat.h"
 #define LW_BUILD
 #include "../include/liquidwindows.h"
 
@@ -40,7 +41,10 @@ struct Glass {
 };
 
 struct Host {
-    HWND behind = nullptr;  // null when the glass is inside the window
+    HWND behind = nullptr;  // null when the glass is inside the app
+    bool staging = false;
+    RECT stage{};           // screen rect of `behind`
+    RECT lastClient{};      // last synced drawn rect of the app window (for OnWatch)
     HWINEVENTHOOK cloak = nullptr;
     DWORD affinity = WDA_NONE;  // the app's own capture setting, put back at the end
     DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_AUTO;  // and its own Mica or Acrylic
@@ -63,11 +67,7 @@ int Fail(std::string why) {
     return 0;
 }
 
-// Real screen pixels, whatever DPI mode the app runs in: the engine reads and draws in those.
-struct RealPixels {
-    DPI_AWARENESS_CONTEXT before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    ~RealPixels() { if (before) SetThreadDpiAwarenessContext(before); }
-};
+using lw::RealPixels;
 
 Host* Find(HWND window) {
     auto it = t_hosts.find(window);
@@ -101,14 +101,31 @@ bool FillsScreen(HWND window, const RECT& client) {
                                 EqualRect(&client, &monitor.rcMonitor));
 }
 
-// Right behind the window, over its client area. Windows makes it topmost, or not, to match.
-void PlaceBehind(HWND window, HWND behind, const RECT& at, bool visible) {
+RECT StageRect() {
+    const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    return { x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+}
+
+// Keeps the stage window still over the virtual screen right behind the app (no SetWindowPos on normal moves).
+// Windows makes it topmost, or not, to match the app.
+void PlaceBehind(HWND window, Host& host, bool visible) {
     const UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    const HWND behind = host.behind;
     if (!visible) {
         if (IsWindowVisible(behind)) SetWindowPos(behind, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_HIDEWINDOW);
         return;
     }
-    SetWindowPos(behind, window, at.left, at.top, at.right - at.left, at.bottom - at.top, flags | SWP_SHOWWINDOW);
+    const RECT want = host.staging ? StageRect() : host.lastClient;
+    const bool shown = IsWindowVisible(behind) != 0;
+    const bool sameRect = EqualRect(&host.stage, &want) != 0;
+    const bool sameTop = ((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) ==
+                         ((GetWindowLongPtrW(behind, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
+    const bool rightOrder = GetWindow(window, GW_HWNDNEXT) == behind && sameTop;
+    if (shown && sameRect && rightOrder) return;
+    UINT posFlags = flags | SWP_SHOWWINDOW;
+    if (sameRect) posFlags |= SWP_NOMOVE | SWP_NOSIZE;
+    if (SetWindowPos(behind, window, want.left, want.top, want.right - want.left, want.bottom - want.top, posFlags))
+        host.stage = want;
 }
 
 bool SameLook(const lw::Look& a, const lw::Look& b) {
@@ -116,18 +133,21 @@ bool SameLook(const lw::Look& a, const lw::Look& b) {
 }
 
 // Mica or Acrylic in the app's own window would cover glass behind it. Checked again at every change, because
-// tools like Mica For Everyone put it on any window, some time after it opens.
-DWM_SYSTEMBACKDROP_TYPE Backdrop(HWND window, DWM_SYSTEMBACKDROP_TYPE wanted) {
+// tools like Mica For Everyone put it on any window, some time after it opens. Only exists on Windows 11 22H2+;
+// returns false when the attribute is unsupported so callers skip restoring it on older Windows builds.
+bool SetBackdrop(HWND window, DWM_SYSTEMBACKDROP_TYPE wanted, DWM_SYSTEMBACKDROP_TYPE* previous = nullptr) {
+    if (lw::OsBuildNumber() > 0 && lw::OsBuildNumber() < 22621) return false;
     DWM_SYSTEMBACKDROP_TYPE now = DWMSBT_AUTO;
-    DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now));
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &now, sizeof(now)))) return false;
+    if (previous) *previous = now;
     if (now != wanted) DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &wanted, sizeof(wanted));
-    return now;
+    return true;
 }
 
 // A window that is see-through by a color key (Tk, WinForms) lets clicks on those pixels through to whatever is
 // behind it. There the glass takes them and hands them on (OnBehind). It covers the glass only: around it, a
 // click still belongs to the window below.
-void TakeClicks(HWND window, Host& host, const RECT& client) {
+void TakeClicks(HWND window, Host& host) {
     DWORD flags = 0;
     const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
     const bool wanted = (style & WS_EX_LAYERED) && !(style & WS_EX_TRANSPARENT) &&
@@ -144,7 +164,8 @@ void TakeClicks(HWND window, Host& host, const RECT& client) {
     for (const auto& [id, glass] : host.glasses) {
         if (!glass.shown) continue;
         const RECT& b = glass.bounds;
-        const HRGN piece = CreateRectRgn(b.left - client.left, b.top - client.top, b.right - client.left, b.bottom - client.top);
+        const HRGN piece = CreateRectRgn(b.left - host.stage.left, b.top - host.stage.top,
+                                         b.right - host.stage.left, b.bottom - host.stage.top);
         CombineRgn(all, all, piece, RGN_OR);
         DeleteObject(piece);
     }
@@ -166,6 +187,14 @@ void Reshape(const Glass& glass, float scale) {
     Engine::Get().Reshape(glass.panel, std::move(shapes));
 }
 
+void CommitPieces(Host& host) {
+    std::vector<std::pair<int, RECT>> pieces;
+    pieces.reserve(host.glasses.size());
+    for (const auto& [id, glass] : host.glasses)
+        if (glass.panel && glass.shown) pieces.emplace_back(glass.panel, glass.bounds);
+    Engine::Get().CommitStage(host.behind, {host.stage.left, host.stage.top}, pieces);
+}
+
 // Makes every piece of glass match the window as it is now. Safe to call at any time.
 bool Sync(HWND window) {
     Host* host = Find(window);
@@ -174,13 +203,15 @@ bool Sync(HWND window) {
     RECT client;
     if (!Drawn(window, &client)) return false;
     const bool visible = Visible(window) && !IsRectEmpty(&client);
+    const RECT previous = host->stage;
+    host->lastClient = client;
     if (host->behind) {
-        Backdrop(window, DWMSBT_NONE);
-        PlaceBehind(window, host->behind, client, visible);
+        if (!host->dragging) SetBackdrop(window, DWMSBT_NONE);
+        PlaceBehind(window, *host, visible);
         if (!host->watched && DrawnWhole(window)) host->watched = SetTimer(host->behind, 1, 15, OnWatch) != 0;
     }
 
-    const UINT dpi = GetDpiForWindow(host->behind ? host->behind : window);
+    const UINT dpi = lw::WindowDpi(window);
     const float scale = dpi / 96.0f;
     bool ok = true;
     for (auto& [id, glass] : host->glasses) {
@@ -226,7 +257,10 @@ bool Sync(HWND window) {
         if (!glass.shown) Engine::Get().Show(glass.panel, true);
         glass.shown = true;
     }
-    if (host->behind) TakeClicks(window, *host, client);
+    if (host->behind) {
+        if (visible && !EqualRect(&previous, &host->stage)) CommitPieces(*host);
+        TakeClicks(window, *host);
+    }
     return ok;
 }
 
@@ -234,18 +268,24 @@ bool Sync(HWND window) {
 void CALLBACK OnWatch(HWND behind, UINT, UINT_PTR, DWORD) {
     for (const auto& [window, host] : t_hosts) {
         if (host.behind != behind) continue;
-        RECT drawn, glass;
-        const bool moved = GetWindowRect(window, &drawn) && GetWindowRect(behind, &glass) && !EqualRect(&drawn, &glass);
+        RECT drawn;
+        const bool moved = GetWindowRect(window, &drawn) && !EqualRect(&drawn, &host.lastClient);
         if (Visible(window) && (moved || !IsWindowVisible(behind))) Sync(window);
         return;
     }
 }
 
-// The window is about to move without changing size: draw the glass for the new place, then take it there.
-//
-// Windows can show a frame in which only one of two windows has moved. Moving both in one DeferWindowPos batch made
-// that twice as common, in films of both ways taken in turns. A drag waits for the refresh first, so the move lands
-// early in a frame. Other moves do not: an app that animates its own window would drop to half speed.
+// Return the backing window to the client area once the app stops moving.
+void CALLBACK EndStage(HWND behind, UINT, UINT_PTR timer, DWORD) {
+    KillTimer(behind, timer);
+    for (auto& [window, host] : t_hosts) {
+        if (host.behind != behind || !host.staging) continue;
+        host.staging = false;
+        Sync(window);
+        return;
+    }
+}
+
 void MoveAhead(HWND window, const WINDOWPOS& to) {
     Host* host = Find(window);
     RECT now;  // in the units of the app's own DPI mode, as `to` is
@@ -253,19 +293,34 @@ void MoveAhead(HWND window, const WINDOWPOS& to) {
     const bool sameSize = (to.flags & SWP_NOSIZE) || (to.cx == now.right - now.left && to.cy == now.bottom - now.top);
     if (!sameSize || (to.x == now.left && to.y == now.top)) return;
     POINT from{ now.left, now.top }, place{ to.x, to.y };
-    LogicalToPhysicalPointForPerMonitorDPI(window, &from);  // to real pixels; no change for a per-monitor aware app
-    LogicalToPhysicalPointForPerMonitorDPI(window, &place);
+    lw::ToPhysicalPoint(window, &from);  // to real pixels; no change for a per-monitor aware app
+    lw::ToPhysicalPoint(window, &place);
     const POINT by{ place.x - from.x, place.y - from.y };
     const HWND behind = host->behind;
+    // Color-key hit testing and capture protection must stay confined to the app.
+    // Keep the backing window still only during motion, and move the visual instead.
+    if (behind && !host->hidden && !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_LAYERED) &&
+        SetTimer(behind, 2, 250, EndStage)) {
+        if (!host->staging) {
+            RealPixels pixels;
+            host->staging = true;
+            PlaceBehind(window, *host, true);
+            CommitPieces(*host);
+        }
+    }
     for (auto& [id, glass] : host->glasses) OffsetRect(&glass.bounds, by.x, by.y);
-    Engine::Get().BeforeMove(behind ? behind : window, by, behind && host->dragging);
+    Engine::Get().BeforeMove(behind ? behind : window, by, behind && (host->staging || host->dragging));
     if (!behind) return;
+    // Wait after rendering, so the move and commit land together near the start of a frame.
     if (host->dragging) DwmFlush();
+    if (host->staging) return;
     RealPixels pixels;
     RECT at;
-    GetWindowRect(behind, &at);
-    SetWindowPos(behind, nullptr, at.left + by.x, at.top + by.y, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+    if (GetWindowRect(behind, &at) && SetWindowPos(behind, nullptr, at.left + by.x, at.top + by.y, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING)) {
+        OffsetRect(&at, by.x, by.y);
+        host->stage = at;
+    }
     Engine::Get().ShowHeld(behind);
 }
 
@@ -285,13 +340,21 @@ void Forget(HWND window) {
     for (const auto& [id, glass] : host.glasses) if (glass.panel) Engine::Get().Destroy(glass.panel);
     if (host.hidden) SetWindowDisplayAffinity(window, host.affinity);
     if (host.behind) {
-        Backdrop(window, host.backdrop);
+        SetBackdrop(window, host.backdrop);
         DestroyWindow(host.behind);
     }
 }
 
 LRESULT CALLBACK OnMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
     if (message == WM_NCDESTROY) Forget(window);
+    // Commit before the app handles WM_MOVE or repaints, while the previous frame is still held.
+    if (message == WM_WINDOWPOSCHANGED) {
+        Host* host = Find(window);
+        if (host && host->staging) {
+            CommitPieces(*host);
+            Engine::Get().ShowHeld(host->behind);
+        }
+    }
     const LRESULT result = DefSubclassProc(window, message, wParam, lParam);  // the app may still change a move
     switch (message) {
         case WM_ENTERSIZEMOVE:
@@ -300,6 +363,8 @@ LRESULT CALLBACK OnMessage(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             break;
         case WM_WINDOWPOSCHANGING: MoveAhead(window, *reinterpret_cast<const WINDOWPOS*>(lParam)); break;
         case WM_WINDOWPOSCHANGED:
+            Sync(window);
+            break;
         case WM_SHOWWINDOW:
         case WM_DPICHANGED:
         case WM_DISPLAYCHANGE: Sync(window); break;
@@ -353,9 +418,8 @@ HWND MakeBehind() {
     wc.hInstance = instance;
     wc.lpszClassName = kBehindClass;
     RegisterClassExW(&wc);  // fails harmlessly the second time
-    // Layered and transparent: clicks fall through it, and it never shows up in Alt+Tab.
     const HWND behind = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
-                                        WS_EX_NOACTIVATE, kBehindClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr,
+                                        WS_EX_NOACTIVATE, kBehindClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                                         instance, nullptr);
     if (!behind) return nullptr;
     SetLayeredWindowAttributes(behind, 0, 255, LWA_ALPHA);
@@ -382,6 +446,11 @@ bool MakeHost(HWND window, const lw_options& options) {
     Host host;
     if (!options.inside && !(host.behind = MakeBehind())) return Fail("Windows refused the window for the glass");
     if (options.hide_from_capture) {
+        // Earlier Windows versions accept 0x11 but silently apply WDA_MONITOR instead.
+        if (lw::OsBuildNumber() > 0 && lw::OsBuildNumber() < 19041) {
+            if (host.behind) DestroyWindow(host.behind);
+            return Fail("hide_from_capture needs Windows 10 2004 (build 19041) or later");
+        }
         GetWindowDisplayAffinity(window, &host.affinity);
         if (!SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) ||
             (host.behind && !SetWindowDisplayAffinity(host.behind, WDA_EXCLUDEFROMCAPTURE))) {
@@ -396,7 +465,7 @@ bool MakeHost(HWND window, const lw_options& options) {
         if (host.behind) DestroyWindow(host.behind);
         return Fail("Windows refused to watch this window");
     }
-    if (host.behind) host.backdrop = Backdrop(window, DWMSBT_NONE);
+    if (host.behind) SetBackdrop(window, DWMSBT_NONE, &host.backdrop);
     host.cloak = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OnCloak, GetCurrentProcessId(),
                                  GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
     t_hosts.emplace(window, std::move(host));
